@@ -11,10 +11,10 @@ Koordinatör .NET uygulamasının içinde çalışır. Bu sayede Linux uygulama 
 İşleme katılan her .NET 10 uygulamasına veya servisine **XASharp** paketini ekleyin. Koordinatör, SQL Server XA, PostgreSQL, `TransactionScope` ve HTTP desteği bu tek paketle gelir.
 
 ```sh
-dotnet add package XASharp --version 0.1.0-preview.2
+dotnet add package XASharp --version 0.1.0-preview.3
 ```
 
-Önceki `0.1.0-preview.1` sürümünden geçiyorsanız ayrı `XASharp.*` paket referanslarını kaldırıp projede yalnızca `XASharp` referansını bırakın. Mevcut `using` bildirimleri çalışmaya devam eder. Uygulamayı framework-dependent olarak dağıtıyorsanız sunucuda ASP.NET Core 10 çalışma zamanı gerekir. [Veritabanı kurulumu ve ilk işlem](docs/getting-started.md) · [NuGet paketi](https://www.nuget.org/packages/XASharp)
+Önceki `0.1.0-preview.1` sürümünden geçiyorsanız ayrı `XASharp.*` paket referanslarını kaldırıp projede yalnızca `XASharp` referansını bırakın. Mevcut `using` bildirimleri çalışmaya devam eder. `0.1.0-preview.2` sürümünden geçerken NuGet'in artık varsayılan olarak SqlClient 6.1.6 kurduğunu unutmayın; 8.0.0'da kalmak için SqlClient 8.0.0'ı doğrudan referans alın. Uygulamayı framework-dependent olarak dağıtıyorsanız sunucuda ASP.NET Core 10 çalışma zamanı gerekir. [Veritabanı kurulumu ve ilk işlem](docs/getting-started.md) · [NuGet paketi](https://www.nuget.org/packages/XASharp)
 
 ## Bir işlem iki servisi nasıl kapsar?
 
