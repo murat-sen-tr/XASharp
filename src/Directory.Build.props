@@ -1,7 +1,6 @@
 <Project>
   <Import Project="../Directory.Build.props" />
   <PropertyGroup>
-    <XaSqlClientVersion>[8.0.0]</XaSqlClientVersion>
     <XaSqliteVersion>10.0.12</XaSqliteVersion>
     <XaNpgsqlVersion>10.0.4</XaNpgsqlVersion>
   </PropertyGroup>

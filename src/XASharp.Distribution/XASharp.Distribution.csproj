@@ -18,7 +18,8 @@
   <ItemGroup>
     <ProjectReference Include="../XASharp.Http/XASharp.Http.csproj" PrivateAssets="all" />
     <ProjectReference Include="../XASharp.SqlServer/XASharp.SqlServer.csproj" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.Data.SqlClient" Version="$(XaSqlClientVersion)" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="$(XaSqlClientPackageRange)" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="$(XaPkcsVersion)" Condition="'$(XaPkcsVersion)' != ''" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="$(XaSqliteVersion)" />
     <PackageReference Include="Npgsql" Version="$(XaNpgsqlVersion)" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

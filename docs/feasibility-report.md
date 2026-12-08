@@ -198,3 +198,48 @@ On 8 December 2026, seven HTTP integration cases passed with separate A and B pr
 | The prepare response omitted its vote, was lost during a phase-two outage, or was withheld while A was killed | All three cases rolled back. In the two restart cases, B retained the prepared GID until A recovered from its original journal and obtained both acknowledgements. |
 
 The Linux fixture verified replay of the most recent business operation and repeat prepare delivery. The four-database nested-scope regression suite also passed all three cases. Final SQL Server XA and PostgreSQL prepared-branch scans were empty in both fixtures. All 42 offline tests passed, including a five-call coordinator case and a concurrent-send veto. The separate HTTP opt-out run reported zero passed and one skipped theory. The Release solution built with zero warnings and errors. [Service example](../samples/XASharp.Samples.HttpOrderServices/Program.cs), [test source](../tests/XASharp.IntegrationTests/HttpServiceTests.cs) and [deployment and recovery contract](http-participants.md).
+
+## SqlClient 6.1.x
+
+The driver guard also accepts SqlClient 6.1.6 (`b862260e80dd3d159b812cbe5c51b933fe348afe`) and 6.1.7 (`efca28cabb8d13fe0b0afd277bf6ff66eb8231e5`), the line EF Core 10 applications use. The cookie path is the same as in 8.0.0, but 8.0.0 moved the types into sub-namespaces.
+
+| Role | 6.1.6 and 6.1.7 | 8.0.0 |
+| --- | --- | --- |
+| Active session | `SqlConnection.InnerConnection` | same |
+| Cookie method | `Microsoft.Data.SqlClient.SqlInternalConnectionTds.PropagateTransactionCookie(byte[])`, protected override of an abstract base method | `Microsoft.Data.SqlClient.Connection.SqlConnectionInternal.PropagateTransactionCookie(byte[])` |
+| TDS writer | `Microsoft.Data.SqlClient.TdsParser.PropagateDistributedTransaction(byte[], int, TdsParserStateObject)` | same signature in `Microsoft.Data.SqlClient.Parser` |
+
+Both cookie methods call `_parser.PropagateDistributedTransaction(cookie, ConnectionOptions.ConnectTimeout, _parser._physicalStateObj)`. The 6.1.6, 6.1.7 and 8.0.0 `PropagateDistributedTransaction` bodies are identical apart from whitespace. The member signatures were read from the unix and win `net8.0`/`net9.0` runtime assets of both 6.1 packages. [6.1.6 cookie override](https://github.com/dotnet/SqlClient/blob/b862260e80dd3d159b812cbe5c51b933fe348afe/src/Microsoft.Data.SqlClient/netcore/src/Microsoft/Data/SqlClient/SqlInternalConnectionTds.cs#L1227-L1230).
+
+On 8 December 2026, a macOS arm64 client (SDK 10.0.105, runtime 10.0.5) ran 19 live SQL Server cases against one disposable SQL Server 2025 CU9 (17.0.5005.3, x64) container. The container used the limited `xa_probe` login and READ_COMMITTED_SNAPSHOT. The cases were `BranchTests`, `LostReplyTests`, `TrackedRollbackTests` and `RestartTests`. Each run was built with `-p:XaSqlClientVersion=[<version>]`, and the restore graph resolved only that SqlClient version. After each run, the XA recover scan returned zero bytes.
+
+| SqlClient | Offline (Xa / coordinator) | Live SQL Server XA |
+| --- | ---: | ---: |
+| 6.1.6 | 13 / 29 passed | 19 passed |
+| 6.1.7 | 13 / 29 passed | 19 passed |
+| 8.0.0 | 13 / 29 passed | 19 passed |
+
+The unit test `LoadedProviderHasExpectedCookieMethods` checks that the loaded `InformationalVersion` matches the build property. Covered paths:
+
+- Start, End, one-phase commit, Prepare, then commit or rollback from a fresh control session.
+- Recover after the client process was killed, and after a SQL Server container restart.
+- EF Core 10.0.12 and Dapper on the returned connection.
+- Lost Prepare and Commit replies, and tracked-outcome reads.
+- Tracked rollback reconciliation.
+
+Not run with 6.1.x: the coordinator, PostgreSQL, two-instance and HTTP fixtures. Also not tested: Linux and Windows clients, and the `net462` asset.
+
+### Package compiled against 6.1.6
+
+The 6.1 packages ship assembly version 6.0.0.0 and 8.0.0 ships 8.0.0.0. A library compiled against 8.0.0 therefore cannot load in a 6.1 application. XASharp is now compiled against 6.1.6, and the package declares `Microsoft.Data.SqlClient [6.1.6, 8.0.0]`. Its assemblies reference 6.0.0.0, which also binds to 8.0.0.0 at run time.
+
+For a packed `0.1.0-sqlclient61.3` build, three separate console applications were restored from a local feed. One used the package default (6.1.6). The other two referenced SqlClient 6.1.7 and 8.0.0 directly. Each one printed the loaded SqlClient build and the reference held by `XASharp.SqlServer.Xa`, which was 6.0.0.0 in all three. Each then ran this sequence twice against SQL Server 2025 CU9:
+
+1. `XaResource.Open`, `Start`, insert, `End`, `Prepare`.
+2. From a fresh control session, `Recover` found the XID.
+3. The application sent `Commit` in one pass and `Rollback` in the other.
+4. An independent reader saw one row after the commit and none after the rollback.
+
+All three passed. The final XA recover scan returned zero bytes.
+
+SqlClient 6.1.6 and 6.1.7 depend on `System.Security.Cryptography.Pkcs` 9.0.11, which has advisories GHSA-846f-f764-76mx (high) and GHSA-2fmv-rv2c-59x7 (moderate). Both are fixed in 9.0.21. The package references Pkcs 9.0.23. SqlClient 8.0.0 already requires Pkcs 10.0.15 or later, so the 8.0.0 builds omit that reference. With this, the Release build of each of the three versions has zero warnings and errors.

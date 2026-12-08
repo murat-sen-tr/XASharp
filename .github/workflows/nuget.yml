@@ -78,6 +78,11 @@ jobs:
           done
           dotnet restore tests/PackageSmoke --configfile tests/PackageSmoke/NuGet.config -p:PackageUnderTest="$PACKAGE_VERSION"
           dotnet run --project tests/PackageSmoke -c Release --no-restore -p:PackageUnderTest="$PACKAGE_VERSION" -- "$RUNNER_TEMP"
+      - name: Run XA driver tests against the other verified SqlClient builds
+        # After packing, so these rebuilt assemblies never reach the 6.1.6-compiled package.
+        run: |
+          dotnet test tests/XASharp.SqlServer.Xa.Tests -c Release -p:XaSqlClientVersion='[6.1.7]'
+          dotnet test tests/XASharp.SqlServer.Xa.Tests -c Release -p:XaSqlClientVersion='[8.0.0]'
       - name: Run live database and HTTP fixtures
         if: vars.XASHARP_ACCEPT_SQLSERVER_EULA == 'Y'
         env:

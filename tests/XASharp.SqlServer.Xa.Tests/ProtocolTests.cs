@@ -11,7 +11,10 @@ public sealed class ProtocolTests
     {
         var provider = typeof(SqlConnection).Assembly;
         var version = provider.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-        Assert.StartsWith("8.0.0", version);
+        // Proves the run loaded the SqlClient build it was compiled for, not a silently substituted one.
+        var requested = typeof(ProtocolTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(a => a.Key == "XaSqlClientVersion").Value!.Trim('[', ']');
+        Assert.StartsWith(requested + "+", version);
         _ = new CookiePropagation(provider);
     }
 

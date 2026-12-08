@@ -54,7 +54,7 @@ HTTP örneği, hazırlama oyu yoldayken koordinatörü durdurur ve özgün günl
 
 ## Kullanım sınırları ve belgeler
 
-SQL Server tarafı `Microsoft.Data.SqlClient` 8.0.0 sürümünün özel üyelerine bağlıdır. Kurtarma, özgün SQLite günlüğüne ve aynı yazılabilir katılımcı veritabanlarına erişim gerektirir. Günlüğü bir süreç sahiplenir. Canlı deneyler belirli Linux yapılandırmalarını kapsar. [Teknik sınırlar](docs/known-limitations.md)
+SQL Server tarafı doğrulanmış `Microsoft.Data.SqlClient` sürümlerinin özel üyelerine bağlıdır: 6.1.6, 6.1.7 ve 8.0.0. Paket varsayılan olarak 6.1.6 kurar. 6.1.7 ya da 8.0.0 için SqlClient'ı doğrudan referans alın. Diğer sürümler bağlantı açılmadan reddedilir. Kurtarma, özgün SQLite günlüğüne ve aynı yazılabilir katılımcı veritabanlarına erişim gerektirir. Günlüğü bir süreç sahiplenir. Canlı deneyler belirli Linux yapılandırmalarını kapsar. [Teknik sınırlar](docs/known-limitations.md)
 
 | İhtiyaç | Belge |
 | --- | --- |
