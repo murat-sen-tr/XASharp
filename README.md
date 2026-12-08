@@ -4,16 +4,24 @@
 
 Coordinate SQL Server and PostgreSQL writes on Linux from one .NET `TransactionScope` using two-phase commit (2PC), including writes owned by another HTTP service. For example, an orders service can write to SQL Server and call a ledger service that writes to PostgreSQL. XASharp runs the coordinator in the application process, so the Linux application host needs no MSDTC service. The coordinator obtains a prepare vote from each writable participant, records one decision in SQLite, then delivers it. After a crash, it resumes delivery from the original journal.
 
+## Install XASharp
+
+Install **XASharp** in each .NET 10 application or service that participates. The package includes the coordinator, SQL Server XA, PostgreSQL, `TransactionScope` and HTTP support.
+
+```sh
+dotnet add package XASharp --version 0.1.0-preview.2
+```
+
+For an upgrade from preview.1, replace any individual `XASharp.*` package references with this one. Your existing `using` directives still work. Framework-dependent deployments need the ASP.NET Core 10 runtime. [Database setup and first transaction](docs/getting-started.md) · [NuGet package](https://www.nuget.org/packages/XASharp)
+
+## How writes join the transaction
+
 | Topology | How a write joins the transaction |
 | --- | --- |
 | One application, separate database servers | Open a connection from the adapter's data source for each server inside the same scope. SQL Server participates through XA. PostgreSQL participates through prepared transactions. [Four-database example](docs/sqlserver-configuration.md#four-database-nested-order-scenario) |
 | Separate orders and ledger services | Service A owns the scope and calls B using a configured `HttpClient`. B imports the branch into its request and opens its own PostgreSQL connection. Only A owns the .NET ambient transaction. [Two-service example](docs/http-participants.md) |
 
 **Status** — Proof of concept for .NET 10. The SQL Server adapter depends on private members of the exact `Microsoft.Data.SqlClient` 8.0.0 binary. The SQL Server instance uses its own DTC component to handle XA branches. The recorded experiments cover specific Linux configurations. [SQL Server configuration](docs/sqlserver-configuration.md#sql-server) · [Compatibility and limits](docs/known-limitations.md) · [Recorded experiments](docs/feasibility-report.md)
-
-## NuGet packages
-
-Applications using one `TransactionScope` across both engines reference `XASharp.SqlServer`, `XASharp.PostgreSql` and `XASharp.SystemTransactions`. The coordinator and branch library are transitive dependencies. [Package selection and installation](docs/packages.md) · [CI and package artifacts](https://github.com/murat-sen-tr/XASharp/actions/workflows/nuget.yml)
 
 ## Try it from source
 
@@ -83,7 +91,7 @@ Close readers and release both logical connections before the root scope ends. R
 | Question | Guide |
 | --- | --- |
 | What problem does the project solve, and how is success measured? | [Product requirements and acceptance criteria](docs/PRD.md) |
-| What do I reference in my own .NET project? | [Getting started from a source checkout](docs/getting-started.md) |
+| What do I reference in my own .NET project? | [NuGet installation and source checkout](docs/getting-started.md) |
 | Which servers, tables and permissions do I need? | [Database setup and opt-in tests](docs/sqlserver-configuration.md) |
 | How do branch enlistment and two-phase commit work? | [SQL Server branch lifecycle](docs/architecture.md) · [Two-phase commit across services](docs/architecture.md#two-phase-commit-across-services) |
 | How do I verify a decision after a process crash? | [Reproduce and inspect recovery](docs/recovery-walkthrough.md) |

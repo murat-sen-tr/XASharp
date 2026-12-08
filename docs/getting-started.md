@@ -1,12 +1,24 @@
-# Use the library from a source checkout
+# Getting started with XASharp
 
 [README](../README.md) · [Database provisioning](sqlserver-configuration.md)
+
+## Install from NuGet
+
+Run the following command in each participating .NET 10 application. This one package includes the SQL Server, PostgreSQL, `TransactionScope` and HTTP APIs.
+
+```sh
+dotnet add package XASharp --version 0.1.0-preview.2
+```
+
+Continue with [connecting the two databases](#connect-the-two-databases) or the [two-service HTTP setup](http-participants.md). For an existing preview.1 project, replace the individual package references. [Upgrade instructions](packages.md#upgrading-from-010-preview1)
+
+## Build from a source checkout
 
 Use the .NET 10 SDK. The solution includes the libraries, three samples and three xUnit projects. The following commands assume the current directory contains `XASharp.sln`. The first build restores the dependencies. Keep the SqlClient version pinned when you reference the branch library.
 
 ## Select project references
 
-Each library under `src/` uses the same name for its directory, project, assembly and public namespace. `XASharp` contains the coordinator and journal. In a `TransactionScope`, both database adapters expose the same logical `ScopeConnection` to application code.
+Each runtime library under `src/` uses the same name for its directory, project, assembly and public namespace. `XASharp` contains the coordinator and journal. In a `TransactionScope`, both database adapters expose the same logical `ScopeConnection` to application code.
 
 | Database adapter | Physical connection | How the adapter prepares the branch |
 | --- | --- | --- |

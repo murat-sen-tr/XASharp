@@ -27,4 +27,4 @@ using var restarted = new TransactionCoordinator(journal, [sql, pg, http], creat
 var status = restarted.GetStatus(id);
 if (status.Decision != Decision.Commit || !status.Complete || restarted.RecoverPending().Count != 0)
     throw new InvalidOperationException("The packaged coordinator failed to reopen its committed journal.");
-Console.WriteLine("Installed all six XASharp packages and verified the durable decision.");
+Console.WriteLine("Installed the single XASharp package and verified the durable decision.");

@@ -4,9 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../XASharp/XASharp.csproj" />
-    <PackageReference Include="Npgsql" Version="10.0.4" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="../../sql/postgres-branch-outcomes.sql" Pack="true" PackagePath="tools/sql/" />
+    <PackageReference Include="Npgsql" Version="$(XaNpgsqlVersion)" />
   </ItemGroup>
 </Project>

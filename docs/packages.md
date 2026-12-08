@@ -1,24 +1,23 @@
 # XASharp for .NET
 
-XASharp coordinates SQL Server and PostgreSQL writes across databases and HTTP services with two-phase commit. The .NET 10 application owns the decision journal. SQL Server uses its server-side DTC component for XA. This release is intended for evaluation.
-
-| Package | Use it for |
-| --- | --- |
-| `XASharp` | The transaction coordinator, SQLite journal and recovery API |
-| `XASharp.SqlServer.Xa` | Direct control over a SQL Server XA branch using the pinned Microsoft.Data.SqlClient binary |
-| `XASharp.SqlServer` | Registering SQL Server with the coordinator |
-| `XASharp.PostgreSql` | Registering PostgreSQL prepared transactions through Npgsql |
-| `XASharp.SystemTransactions` | Opening participant connections inside a .NET TransactionScope |
-| `XASharp.Http` | Enlisting a remote PostgreSQL participant over HTTP |
-
-For a .NET service using standard scopes with both database engines, install the following packages in the application project. Use the same version for all three.
+Use one `XASharp` package to coordinate SQL Server and PostgreSQL writes in a .NET 10 `TransactionScope`. Install the same package in the calling service and the participating service when a transaction crosses HTTP.
 
 ```sh
-dotnet add package XASharp.SqlServer --version 0.1.0-preview.1
-dotnet add package XASharp.PostgreSql --version 0.1.0-preview.1
-dotnet add package XASharp.SystemTransactions --version 0.1.0-preview.1
+dotnet add package XASharp --version 0.1.0-preview.2
 ```
 
-Provision the participant tables before opening the first branch. The SQL Server XA, PostgreSQL and HTTP packages include their schema scripts under `tools/sql/` inside the package. The application or operator runs these scripts in the appropriate database.
+The package includes the coordinator, SQLite decision journal, both database adapters, the low-level SQL Server XA API and the HTTP client and middleware. NuGet resolves the database drivers. Framework-dependent deployments need the ASP.NET Core 10 runtime. SQL Server uses its server-side DTC component for XA. This preview is intended for evaluation.
 
-[Getting started](https://github.com/murat-sen-tr/XASharp/blob/main/docs/getting-started.md) · [Database setup](https://github.com/murat-sen-tr/XASharp/blob/main/docs/sqlserver-configuration.md) · [Recovery walkthrough](https://github.com/murat-sen-tr/XASharp/blob/main/docs/recovery-walkthrough.md) · [Operating limits](https://github.com/murat-sen-tr/XASharp/blob/main/docs/known-limitations.md)
+## Configure your application
+
+| Where the writes happen | What to configure |
+| --- | --- |
+| One application opens both databases | Register `SqlServerResource` and `PostgresResource` with one coordinator. Use the adapter’s data sources inside the same scope. [Connection setup](https://github.com/murat-sen-tr/XASharp/blob/main/docs/getting-started.md#connect-the-two-databases) |
+| The orders service writes SQL Server and calls a ledger service that writes PostgreSQL | Register an enlisted HTTP client in orders. Register `PostgresHttpParticipant` and the participant middleware in ledger. [Two-service example](https://github.com/murat-sen-tr/XASharp/blob/main/docs/http-participants.md) |
+| An application manages SQL Server XA branches directly | Use `XaResource` from the `XASharp.SqlServer.Xa` namespace. [Runnable branch example](https://github.com/murat-sen-tr/XASharp/blob/main/samples/XASharp.Samples.BasicXaTransaction/Program.cs) |
+
+Provision the appropriate participant tables before opening the first branch. The package includes the SQL scripts under `tools/sql/`. [Database setup](https://github.com/murat-sen-tr/XASharp/blob/main/docs/sqlserver-configuration.md) · [Recovery walkthrough](https://github.com/murat-sen-tr/XASharp/blob/main/docs/recovery-walkthrough.md) · [Operating limits](https://github.com/murat-sen-tr/XASharp/blob/main/docs/known-limitations.md)
+
+## Upgrading from 0.1.0-preview.1
+
+Replace direct references to the preview.1 `XASharp.*` packages with one reference to `XASharp` at version `0.1.0-preview.2`. If the project already references `XASharp`, update that entry. The assembly names and namespaces are the same.

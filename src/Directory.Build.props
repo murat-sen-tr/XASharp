@@ -1,18 +1,8 @@
 <Project>
   <Import Project="../Directory.Build.props" />
   <PropertyGroup>
-    <IsPackable>true</IsPackable>
-    <Authors>murat-sen-tr</Authors>
-    <RepositoryUrl>https://github.com/murat-sen-tr/XASharp</RepositoryUrl>
-    <RepositoryType>git</RepositoryType>
-    <PublishRepositoryUrl>true</PublishRepositoryUrl>
-    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
-    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageTags>xa;2pc;transactions;sqlserver;postgresql;transactionscope</PackageTags>
+    <XaSqlClientVersion>[8.0.0]</XaSqlClientVersion>
+    <XaSqliteVersion>10.0.12</XaSqliteVersion>
+    <XaNpgsqlVersion>10.0.4</XaNpgsqlVersion>
   </PropertyGroup>
-  <ItemGroup>
-    <None Include="$(MSBuildThisFileDirectory)../docs/packages.md" Pack="true" PackagePath="README.md" />
-    <None Include="$(MSBuildThisFileDirectory)../LICENSE" Pack="true" PackagePath="" />
-  </ItemGroup>
 </Project>

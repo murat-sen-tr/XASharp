@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>XASharp</PackageId>
+    <Description>Coordinate SQL Server, PostgreSQL and HTTP participants in a .NET TransactionScope with two-phase commit and durable recovery.</Description>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <BuildProjectReferences Condition="'$(NoBuild)' == 'true'">false</BuildProjectReferences>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackComponentAssemblies</TargetsForTfmSpecificContentInPackage>
+    <Authors>murat-sen-tr</Authors>
+    <RepositoryUrl>https://github.com/murat-sen-tr/XASharp</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>xa;2pc;transactions;sqlserver;postgresql;transactionscope</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../XASharp.Http/XASharp.Http.csproj" PrivateAssets="all" />
+    <ProjectReference Include="../XASharp.SqlServer/XASharp.SqlServer.csproj" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="$(XaSqlClientVersion)" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="$(XaSqliteVersion)" />
+    <PackageReference Include="Npgsql" Version="$(XaNpgsqlVersion)" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <None Include="../../sql/*.sql" Pack="true" PackagePath="tools/sql/" />
+    <None Include="../../docs/packages.md" Pack="true" PackagePath="README.md" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="" />
+  </ItemGroup>
+
+  <Target Name="PackComponentAssemblies" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(ReferenceCopyLocalPaths)"
+                              Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' and '%(ReferenceCopyLocalPaths.Extension)' == '.dll'"
+                              PackagePath="lib/$(TargetFramework)/" />
+    </ItemGroup>
+  </Target>
+</Project>

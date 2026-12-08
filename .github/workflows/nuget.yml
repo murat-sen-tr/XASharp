@@ -10,7 +10,7 @@ on:
       version:
         description: Package version for a build and installation rehearsal
         required: true
-        default: 0.1.0-preview.1
+        default: 0.1.0-preview.2
         type: string
   release:
     types: [published]
@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   verify:
-    name: Build, test and install packages
+    name: Build, test and install XASharp
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -48,7 +48,7 @@ jobs:
           number='(0|[1-9][0-9]*)'
           id='(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][a-zA-Z0-9-]*)'
           if ! [[ "$version" =~ ^$number\.$number\.$number(-$id(\.$id)*)?$ ]]; then
-            echo 'Expected a three-part version such as 0.1.0 or 0.1.0-preview.1'
+            echo 'Expected a three-part version such as 0.1.0 or 0.1.0-preview.2'
             exit 1
           fi
           echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
@@ -61,11 +61,8 @@ jobs:
         run: |
           dotnet test tests/XASharp.SqlServer.Xa.Tests -c Release --no-build
           dotnet test tests/XASharp.Tests -c Release --no-build
-      - name: Pack libraries
-        run: |
-          for project in src/*/*.csproj; do
-            dotnet pack "$project" -c Release --no-build -p:Version="$PACKAGE_VERSION" -o artifacts/nuget
-          done
+      - name: Pack XASharp
+        run: dotnet pack src/XASharp.Distribution -c Release --no-build -p:Version="$PACKAGE_VERSION" -o artifacts/nuget
       - name: Install and run an independent NuGet consumer
         env:
           XASHARP_LOCAL_FEED: ${{ github.workspace }}/artifacts/nuget
@@ -73,10 +70,11 @@ jobs:
         run: |
           shopt -s nullglob
           files=(artifacts/nuget/*.nupkg)
-          [[ ${#files[@]} -eq 6 ]]
-          for project in src/*/*.csproj; do
-            name=$(basename "$project" .csproj)
-            test -s "artifacts/nuget/$name.$PACKAGE_VERSION.nupkg"
+          [[ ${#files[@]} -eq 1 ]]
+          archive="artifacts/nuget/XASharp.$PACKAGE_VERSION.nupkg"
+          test -s "$archive"
+          for script in sql/*.sql; do
+            unzip -p "$archive" "tools/$script" | cmp "$script" -
           done
           dotnet restore tests/PackageSmoke --configfile tests/PackageSmoke/NuGet.config -p:PackageUnderTest="$PACKAGE_VERSION"
           dotnet run --project tests/PackageSmoke -c Release --no-restore -p:PackageUnderTest="$PACKAGE_VERSION" -- "$RUNNER_TEMP"
@@ -87,12 +85,12 @@ jobs:
         run: |
           python3 tests/XASharp.IntegrationTests/fixtures/run_nested_scopes.py
           python3 tests/XASharp.IntegrationTests/fixtures/run_nested_scopes.py --http-services
-      - name: Archive verified packages
+      - name: Archive verified package
         id: archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nuget-${{ steps.version.outputs.version }}-${{ github.run_attempt }}
-          path: artifacts/nuget/*.nupkg
+          path: artifacts/nuget/XASharp.${{ steps.version.outputs.version }}.nupkg
           if-no-files-found: error
 
   publish:
@@ -118,12 +116,10 @@ jobs:
         id: nuget
         with:
           user: ${{ vars.NUGET_USER }}
-      - name: Push verified packages in dependency order
+      - name: Push verified XASharp package
         env:
           NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
           PACKAGE_VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          for name in XASharp XASharp.SqlServer.Xa XASharp.PostgreSql XASharp.SystemTransactions XASharp.SqlServer XASharp.Http; do
-            dotnet nuget push "packages/$name.$PACKAGE_VERSION.nupkg" \
-              --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
-          done
+          dotnet nuget push "packages/XASharp.$PACKAGE_VERSION.nupkg" \
+            --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate

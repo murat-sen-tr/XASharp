@@ -7,7 +7,4 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../XASharp.PostgreSql/XASharp.PostgreSql.csproj" />
   </ItemGroup>
-  <ItemGroup>
-    <None Include="../../sql/postgres-http-participant.sql;../../sql/postgres-http-replies.sql;../../sql/postgres-http-work.sql" Pack="true" PackagePath="tools/sql/" />
-  </ItemGroup>
 </Project>
