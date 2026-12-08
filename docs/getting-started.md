@@ -7,7 +7,7 @@
 Run the following command in each participating .NET 10 application. This one package includes the SQL Server, PostgreSQL, `TransactionScope` and HTTP APIs.
 
 ```sh
-dotnet add package XASharp --version 0.1.0-preview.2
+dotnet add package XASharp --version 0.1.0-preview.3
 ```
 
 Continue with [connecting the two databases](#connect-the-two-databases) or the [two-service HTTP setup](http-participants.md). For an existing preview.1 project, replace the individual package references. [Upgrade instructions](packages.md#upgrading-from-010-preview1)
