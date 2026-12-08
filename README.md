@@ -11,6 +11,10 @@ Coordinate SQL Server and PostgreSQL writes on Linux from one .NET `TransactionS
 
 **Status** — Proof of concept for .NET 10. The SQL Server adapter depends on private members of the exact `Microsoft.Data.SqlClient` 8.0.0 binary. The SQL Server instance uses its own DTC component to handle XA branches. The recorded experiments cover specific Linux configurations. [SQL Server configuration](docs/sqlserver-configuration.md#sql-server) · [Compatibility and limits](docs/known-limitations.md) · [Recorded experiments](docs/feasibility-report.md)
 
+## NuGet packages
+
+Applications using one `TransactionScope` across both engines reference `XASharp.SqlServer`, `XASharp.PostgreSql` and `XASharp.SystemTransactions`. The coordinator and branch library are transitive dependencies. [Package selection and installation](docs/packages.md) · [CI and package artifacts](https://github.com/murat-sen-tr/XASharp/actions/workflows/nuget.yml)
+
 ## Try it from source
 
 From the repository root, with the .NET 10 SDK installed and NuGet packages available, run
@@ -88,4 +92,4 @@ Close readers and release both logical connections before the root scope ends. R
 
 ## License
 
-The project's open-source license is pending maintainer selection.
+XASharp is licensed under the [Apache License, Version 2.0](LICENSE).

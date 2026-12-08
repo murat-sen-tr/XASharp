@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Opens XASharp participant connections inside standard .NET TransactionScope blocks.</Description>
+  </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="XASharp.Http" />
     <InternalsVisibleTo Include="XASharp.Tests" />

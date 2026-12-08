@@ -26,3 +26,15 @@ For a protocol change, identify which phase it affects (start, work, prepare, de
 Use a synthetic marker when sharing output. Redact connection strings, passwords, bearer tokens, private hostnames and business payloads. A journal or database dump can reveal participant identities and transaction history. A redacted transaction timeline is usually enough for a maintainer to reproduce the problem.
 
 Keep fixtures isolated. The SQL Server XA scan can see other applications' branches. A recovery test should match the entire XID it created and verify its own rows. The restart case deliberately restarts its named SQL Server container. [Live-test controls](docs/sqlserver-configuration.md#additional-live-cases)
+
+## CI and NuGet releases
+
+Pull requests and pushes to `main` run the Release build, both offline test suites and a package installation test on Linux with .NET 10. A separate console project installs two top-level packages from the freshly packed local feed and loads all six XASharp libraries through NuGet. It commits and reopens a SQLite journal. The workflow attaches the tested packages to the run. To include the SQL Server Developer and PostgreSQL Docker fixtures, set the repository variable `XASHARP_ACCEPT_SQLSERVER_EULA=Y` after accepting Microsoft's container license terms.
+
+**Rehearse a version.** In **Actions → CI and NuGet → Run workflow**, select the intended ref and enter a version such as `0.1.0-preview.1`. Inspect the six packages in the run artifact. A manual rehearsal ends after verification.
+
+**Configure the publisher.** On NuGet.org, create a GitHub Trusted Publishing policy for owner `murat-sen-tr`, repository `XASharp`, workflow filename `nuget.yml` and environment `nuget`. In GitHub, set the Actions variable `NUGET_USER` to that NuGet.org account’s profile name. The publish job requests a short-lived credential with GitHub OIDC. [NuGet Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing)
+
+**Publish.** Create a GitHub Release from the tested commit using a tag such as `v0.1.0-preview.1`. Mark preview versions as prereleases. Publishing the release runs verification for that tag, then uploads its exact package artifact to NuGet.org in dependency order. All six packages use the version from the tag. A push to a branch or creation of a tag alone runs no publication step.
+
+**Recover a partial upload.** Correct the reported error, then use **Re-run failed jobs** on the original release run. The publishing job downloads the verified artifact and skips versions already accepted by NuGet.org. Once a version has been uploaded, use a new version and tag for any changed contents.

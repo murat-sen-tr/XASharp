@@ -1,6 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Manages SQL Server XA branches over Microsoft.Data.SqlClient, including prepare, recovery and tracked outcomes.</Description>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" Version="[8.0.0]" />
     <InternalsVisibleTo Include="XASharp.SqlServer.Xa.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../sql/branch-outcomes.sql;../../sql/upgrade-branch-registration.sql" Pack="true" PackagePath="tools/sql/" />
   </ItemGroup>
 </Project>

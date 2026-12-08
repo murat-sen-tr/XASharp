@@ -1,6 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Enlists PostgreSQL prepared transactions with XASharp through Npgsql.</Description>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../XASharp/XASharp.csproj" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../sql/postgres-branch-outcomes.sql" Pack="true" PackagePath="tools/sql/" />
   </ItemGroup>
 </Project>

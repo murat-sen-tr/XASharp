@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Enlists SQL Server XA branches with the XASharp distributed transaction coordinator.</Description>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../XASharp/XASharp.csproj" />
     <ProjectReference Include="../XASharp.SqlServer.Xa/XASharp.SqlServer.Xa.csproj" />

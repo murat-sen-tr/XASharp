@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Coordinates two-phase commit and recovery across resources using a persistent SQLite journal.</Description>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <InternalsVisibleTo Include="XASharp.SystemTransactions" />

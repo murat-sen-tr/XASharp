@@ -1,0 +1,129 @@
+name: CI and NuGet
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version for a build and installation rehearsal
+        required: true
+        default: 0.1.0-preview.1
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build, test and install packages
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact: ${{ steps.archive.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Select package version
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          REHEARSAL_VERSION: ${{ inputs.version }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            release)
+              [[ "$RELEASE_TAG" == v* ]] || { echo 'Expected a release tag starting with v'; exit 1; }
+              version="${RELEASE_TAG#v}" ;;
+            workflow_dispatch) version="$REHEARSAL_VERSION" ;;
+            *) version="0.1.0-ci.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" ;;
+          esac
+          number='(0|[1-9][0-9]*)'
+          id='(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][a-zA-Z0-9-]*)'
+          if ! [[ "$version" =~ ^$number\.$number\.$number(-$id(\.$id)*)?$ ]]; then
+            echo 'Expected a three-part version such as 0.1.0 or 0.1.0-preview.1'
+            exit 1
+          fi
+          echo "PACKAGE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Restore and build
+        run: |
+          dotnet restore XASharp.sln -p:Version="$PACKAGE_VERSION"
+          dotnet build XASharp.sln -c Release --no-restore -p:Version="$PACKAGE_VERSION"
+      - name: Run offline tests
+        run: |
+          dotnet test tests/XASharp.SqlServer.Xa.Tests -c Release --no-build
+          dotnet test tests/XASharp.Tests -c Release --no-build
+      - name: Pack libraries
+        run: |
+          for project in src/*/*.csproj; do
+            dotnet pack "$project" -c Release --no-build -p:Version="$PACKAGE_VERSION" -o artifacts/nuget
+          done
+      - name: Install and run an independent NuGet consumer
+        env:
+          XASHARP_LOCAL_FEED: ${{ github.workspace }}/artifacts/nuget
+          NUGET_PACKAGES: ${{ runner.temp }}/consumer-packages
+        run: |
+          shopt -s nullglob
+          files=(artifacts/nuget/*.nupkg)
+          [[ ${#files[@]} -eq 6 ]]
+          for project in src/*/*.csproj; do
+            name=$(basename "$project" .csproj)
+            test -s "artifacts/nuget/$name.$PACKAGE_VERSION.nupkg"
+          done
+          dotnet restore tests/PackageSmoke --configfile tests/PackageSmoke/NuGet.config -p:PackageUnderTest="$PACKAGE_VERSION"
+          dotnet run --project tests/PackageSmoke -c Release --no-restore -p:PackageUnderTest="$PACKAGE_VERSION" -- "$RUNNER_TEMP"
+      - name: Run live database and HTTP fixtures
+        if: vars.XASHARP_ACCEPT_SQLSERVER_EULA == 'Y'
+        env:
+          ACCEPT_EULA: Y
+        run: |
+          python3 tests/XASharp.IntegrationTests/fixtures/run_nested_scopes.py
+          python3 tests/XASharp.IntegrationTests/fixtures/run_nested_scopes.py --http-services
+      - name: Archive verified packages
+        id: archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nuget-${{ steps.version.outputs.version }}-${{ github.run_attempt }}
+          path: artifacts/nuget/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    name: Publish to NuGet.org
+    if: github.event_name == 'release'
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          merge-multiple: true
+          path: packages
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Request short-lived NuGet credentials
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        id: nuget
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push verified packages in dependency order
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+          PACKAGE_VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          for name in XASharp XASharp.SqlServer.Xa XASharp.PostgreSql XASharp.SystemTransactions XASharp.SqlServer XASharp.Http; do
+            dotnet nuget push "packages/$name.$PACKAGE_VERSION.nupkg" \
+              --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+          done

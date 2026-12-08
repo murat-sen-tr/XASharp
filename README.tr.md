@@ -15,6 +15,10 @@ Koordinatör .NET uygulamasının içinde çalışır. Bu sayede Linux uygulama 
 
 İki veritabanına aynı süreç erişiyorsa her biri için `TransactionScopeAdapter.CreateDataSource` ile bir veri kaynağı oluşturmak yeterlidir. Her bağlantı kapsam içindeki `Open()` veya `OpenAsync()` çağrısında katılır. HTTP kullanılan modelde .NET kapsamının sahibi A’dır. B, gelen dalı yalnızca ilgili istek içinde kullanır. [Koordinatör örneği](docs/transaction-coordinator.md) · [İki servisin çalışan örneği](samples/XASharp.Samples.HttpOrderServices/Program.cs)
 
+## NuGet paketleri
+
+SQL Server ve PostgreSQL’i tek bir `TransactionScope` içinde kullanmak için `XASharp.SqlServer`, `XASharp.PostgreSql` ve `XASharp.SystemTransactions` paketlerini aynı sürümde ekleyin. [Paket seçimi ve kurulum komutları](docs/packages.md) · [CI koşumları ve paket çıktıları](https://github.com/murat-sen-tr/XASharp/actions/workflows/nuget.yml)
+
 ## Kaynak koddan çalıştırma
 
 Depo kökünde .NET 10 SDK ile çalıştırın. İlk derleme için NuGet paketlerine erişim gerekir.
@@ -55,4 +59,4 @@ SQL Server tarafı `Microsoft.Data.SqlClient` 8.0.0 sürümünün özel üyeleri
 
 ## Lisans
 
-Açık kaynak yayını için proje lisansı seçimi bekleniyor.
+XASharp, [Apache Lisansı 2.0](LICENSE) ile yayımlanır.

@@ -1,7 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Enlists PostgreSQL-backed HTTP services in XASharp transactions using ASP.NET Core middleware and an HTTP client handler.</Description>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../XASharp.SystemTransactions/XASharp.SystemTransactions.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../XASharp.PostgreSql/XASharp.PostgreSql.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../sql/postgres-http-participant.sql;../../sql/postgres-http-replies.sql;../../sql/postgres-http-work.sql" Pack="true" PackagePath="tools/sql/" />
   </ItemGroup>
 </Project>
