@@ -1,6 +1,6 @@
 # Contributing to XASharp
 
-Start with the [product requirements](docs/PRD.md) for the transaction guarantee and the [operating limits](docs/known-limitations.md) for the supported evaluation setup. The solution targets .NET 10. Release builds exercise the same pinned SqlClient binary used by the compatibility tests.
+Start with the [product requirements](docs/PRD.md) for the transaction guarantee and the [operating limits](docs/known-limitations.md) for the supported evaluation setup. The solution targets .NET 10. Release builds compile against SqlClient 6.1.6, and the package accepts the verified builds 6.1.6, 6.1.7 and 8.0.0. Select another build with `-p:XaSqlClientVersion=[8.0.0]`.
 
 ## Choose the relevant tests
 
@@ -13,7 +13,7 @@ dotnet test XASharp.sln -c Release --no-build
 
 | Area changed | Smallest relevant check |
 | --- | --- |
-| Cookie propagation, XID encoding, driver version guard | `dotnet test tests/XASharp.SqlServer.Xa.Tests -c Release`. For changes to the binary contract, exercise a real SQL Server branch and update the [feasibility evidence](docs/feasibility-report.md). |
+| Cookie propagation, XID encoding, driver version guard | `dotnet test tests/XASharp.SqlServer.Xa.Tests -c Release`, repeated with `-p:XaSqlClientVersion=[6.1.7]` and `[8.0.0]`. For changes to the binary contract or a new SqlClient version, exercise a real SQL Server branch and update the [feasibility evidence](docs/feasibility-report.md). |
 | Coordinator decision, exclusive ownership, scopes or connection leases | `dotnet test tests/XASharp.Tests -c Release`. For changes to a failure boundary, use the corresponding [crash case](tests/XASharp.IntegrationTests/CoordinatorRecoveryTests.cs). |
 | Database enlistment, permissions or participant schema | Use the [dedicated database setup](docs/sqlserver-configuration.md) and run the affected integration cases. Check the business rows using fresh observer connections. |
 | HTTP work, vote or phase-two delivery | Run the [two-service fixture](docs/http-participants.md#running-the-sample). Check participant acknowledgements and remaining prepared branches after recovery. |

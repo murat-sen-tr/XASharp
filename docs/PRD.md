@@ -88,7 +88,7 @@ The application that owns the scope can open both data sources itself, or the le
 | Boundary | Contract |
 | --- | --- |
 | .NET application | `TransactionScopeAdapter.CreateDataSource` for ambient scopes or `TransactionCoordinator.Begin` for explicit ownership. The scope adapter accepts `Serializable` and `ReadCommitted`. |
-| SQL Server | SqlClient 8.0.0, server XA procedures and a separate data session. The driver guard validates the private cookie propagation members before opening a resource. Tracked outcomes require registration and commit-marker tables. |
+| SQL Server | SqlClient 6.1.6, 6.1.7 and 8.0.0 (compiled against 6.1.6), server XA procedures and a separate data session. The driver guard validates the private cookie propagation members before opening a resource. Tracked outcomes require registration and commit-marker tables. |
 | PostgreSQL | Npgsql, a prepared-transaction capacity sized for the workload, and an outcome table. Recovery uses the same writable database and a role able to resolve the branch. |
 | HTTP participant | A configured JSON POST route for business work and authenticated endpoints for vote, commit and rollback. The enlisted client sequences requests to the same remote branch. |
 | Storage | A persistent local filesystem holds the journal and its ownership file. Stable resource names and endpoint identities associate a journal entry with its original participant. |
@@ -113,7 +113,7 @@ The phase names below are planning labels. Release dates, staffing and budget re
 
 | Risk | Consequence | Verification or mitigation |
 | --- | --- | --- |
-| SqlClient changes private members or trimming removes them | Branch association can fail at startup | Keep the exact pin and binary-contract tests. Revalidate on real servers before accepting a new provider build. |
+| SqlClient changes private members or trimming removes them | Branch association can fail at startup | Keep the verified-version guard and binary-contract tests. Revalidate on real servers before accepting a new provider build. |
 | A prepared database or its owner is unavailable | Locks can persist and visibility can differ during delivery | Monitor incomplete acknowledgements, preserve the journal and repeat recovery when the participant returns. |
 | A restore loses the journal or replaces a participant | Surviving databases may disagree with the available decision evidence | Keep the journal and original participant state as a recovery set. Treat storage-loss recovery and cross-host failover as unverified. |
 | A remote process restarts between business calls | Unprepared work on its live PostgreSQL session is lost | Route ordered work to its owning process. Reject continuation after restart, roll back and use the original IDs to finish delivery. |

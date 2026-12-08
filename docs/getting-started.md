@@ -14,7 +14,7 @@ Continue with [connecting the two databases](#connect-the-two-databases) or the 
 
 ## Build from a source checkout
 
-Use the .NET 10 SDK. The solution includes the libraries, three samples and three xUnit projects. The following commands assume the current directory contains `XASharp.sln`. The first build restores the dependencies. Keep the SqlClient version pinned when you reference the branch library.
+Use the .NET 10 SDK. The solution includes the libraries, three samples and three xUnit projects. The following commands assume the current directory contains `XASharp.sln`. The first build restores the dependencies. When you reference the branch library, use one of the verified SqlClient builds (6.1.6, 6.1.7 and 8.0.0).
 
 ## Select project references
 
