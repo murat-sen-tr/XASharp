@@ -1,0 +1,130 @@
+using Microsoft.Data.Sqlite;
+
+namespace XASharp;
+
+// One local SQLite database is one coordinator lineage. Exclusive locking is held until Close or process death.
+internal sealed class TransactionJournal : IDisposable
+{
+    private readonly object gate = new();
+    private readonly SqliteConnection db;
+    private readonly FileStream ownership;
+
+    internal TransactionJournal(string path, bool createIfMissing)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        string fullPath = Path.GetFullPath(path);
+        if (createIfMissing) Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        db = new(new SqliteConnectionStringBuilder
+        {
+            DataSource = fullPath, Pooling = false, Cache = SqliteCacheMode.Private, ForeignKeys = true, DefaultTimeout = 1,
+            Mode = createIfMissing ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadWrite
+        }.ToString());
+        // An OS-held handle fences recovery even before SQLite has started a write transaction.
+        // Leave the empty file in place: unlinking it while another process opens it would split ownership.
+        ownership = new FileStream(fullPath + ".owner", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            db.Open();
+            Execute("""
+                PRAGMA locking_mode=EXCLUSIVE;
+                PRAGMA journal_mode=DELETE;
+                PRAGMA synchronous=EXTRA;
+                PRAGMA fullfsync=ON;
+                """);
+            if (createIfMissing) Execute("""
+                BEGIN EXCLUSIVE;
+                CREATE TABLE IF NOT EXISTS transactions (
+                    id TEXT PRIMARY KEY NOT NULL, deadline INTEGER NOT NULL, decision INTEGER CHECK (decision IN (1, 2))
+                );
+                CREATE TABLE IF NOT EXISTS participants (
+                    tx TEXT NOT NULL REFERENCES transactions(id), resource TEXT NOT NULL, identity TEXT NOT NULL, branch TEXT NOT NULL UNIQUE,
+                    acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)), PRIMARY KEY (tx, resource)
+                );
+                COMMIT;
+                """);
+            else Execute("SELECT t.id,t.deadline,t.decision,p.tx,p.resource,p.identity,p.branch,p.acknowledged FROM transactions t, participants p LIMIT 0");
+        }
+        catch { try { db.Dispose(); } finally { ownership.Dispose(); } throw; }
+    }
+
+    internal void Begin(Guid id, DateTimeOffset deadline) =>
+        Execute("INSERT INTO transactions(id,deadline) VALUES ($id,$deadline)", ("$id", id.ToString("N")), ("$deadline", deadline.ToUnixTimeMilliseconds()));
+
+    internal void Enlist(IRecoverableResource resource, BranchId branch) =>
+        Execute("INSERT INTO participants(tx,resource,identity,branch) VALUES ($id,$resource,$identity,$branch)",
+            ("$id", branch.GlobalId.ToString("N")), ("$resource", resource.Key), ("$identity", resource.RecoveryIdentity), ("$branch", branch.Qualifier.ToString("N")));
+
+    internal void Decide(Guid id, Decision decision)
+    {
+        if (Execute("UPDATE transactions SET decision=$decision WHERE id=$id AND (decision IS NULL OR decision=$decision)",
+            ("$decision", (int)decision), ("$id", id.ToString("N"))) != 1)
+            throw new InvalidOperationException($"Conflicting or missing durable decision for {id}.");
+    }
+
+    internal void Acknowledge(BranchId branch)
+    {
+        if (Execute("UPDATE participants SET acknowledged=1 WHERE tx=$id AND branch=$branch",
+            ("$id", branch.GlobalId.ToString("N")), ("$branch", branch.Qualifier.ToString("N"))) != 1)
+            throw new InvalidOperationException($"Missing participant {branch}.");
+    }
+
+    internal List<Guid> Pending()
+    {
+        lock (gate)
+        {
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = """
+                SELECT id FROM transactions t WHERE decision IS NULL OR EXISTS
+                    (SELECT 1 FROM participants p WHERE p.tx=t.id AND p.acknowledged=0) ORDER BY t.rowid
+                """;
+            using var reader = cmd.ExecuteReader();
+            var ids = new List<Guid>();
+            while (reader.Read()) ids.Add(Guid.Parse(reader.GetString(0)));
+            return ids;
+        }
+    }
+
+    internal TransactionStatus Read(Guid id)
+    {
+        lock (gate)
+        {
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = """
+                SELECT t.deadline,t.decision,p.resource,p.branch,p.acknowledged,p.identity
+                FROM transactions t LEFT JOIN participants p ON p.tx=t.id WHERE t.id=$id ORDER BY p.rowid
+                """;
+            cmd.Parameters.AddWithValue("$id", id.ToString("N"));
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read()) throw new KeyNotFoundException($"Unknown transaction {id}.");
+            var deadline = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0));
+            Decision? decision = reader.IsDBNull(1) ? null : (Decision)reader.GetInt32(1);
+            var participants = new List<ParticipantStatus>();
+            do
+            {
+                if (!reader.IsDBNull(2))
+                    participants.Add(new(reader.GetString(2), reader.GetString(5), new(id, Guid.Parse(reader.GetString(3))), reader.GetBoolean(4)));
+            } while (reader.Read());
+            return new(id, deadline, decision, participants);
+        }
+    }
+
+    private int Execute(string sql, params (string Name, object Value)[] parameters)
+    {
+        lock (gate)
+        {
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = sql;
+            foreach (var (name, value) in parameters) cmd.Parameters.AddWithValue(name, value);
+            return cmd.ExecuteNonQuery();
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            try { db.Dispose(); }
+            finally { ownership.Dispose(); }
+        }
+    }
+}

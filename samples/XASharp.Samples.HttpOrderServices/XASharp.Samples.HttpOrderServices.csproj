@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../../src/XASharp.Http/XASharp.Http.csproj" />
+    <ProjectReference Include="../../src/XASharp.SqlServer/XASharp.SqlServer.csproj" />
+    <ProjectReference Include="../../src/XASharp.SystemTransactions/XASharp.SystemTransactions.csproj" />
+  </ItemGroup>
+</Project>

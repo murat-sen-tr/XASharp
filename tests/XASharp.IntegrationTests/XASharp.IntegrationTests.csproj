@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../samples/XASharp.Samples.HttpOrderServices/XASharp.Samples.HttpOrderServices.csproj" />
+    <ProjectReference Include="../../src/XASharp.SystemTransactions/XASharp.SystemTransactions.csproj" />
+    <ProjectReference Include="../../src/XASharp.SqlServer.Xa/XASharp.SqlServer.Xa.csproj" />
+    <ProjectReference Include="../../samples/XASharp.Samples.CrashRecovery/XASharp.Samples.CrashRecovery.csproj" />
+    <ProjectReference Include="../../samples/XASharp.Samples.BasicXaTransaction/XASharp.Samples.BasicXaTransaction.csproj" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.12" />
+    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <PackageReference Include="Dapper" Version="2.1.66" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

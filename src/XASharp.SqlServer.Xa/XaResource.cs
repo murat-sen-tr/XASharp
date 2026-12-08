@@ -1,0 +1,188 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
+
+namespace XASharp.SqlServer.Xa;
+
+/// <summary>Single-caller XA control session for a standalone SQL Server instance.</summary>
+public sealed class XaResource : IDisposable
+{
+    private static readonly Lazy<CookiePropagation> Propagation = new(() => new(typeof(SqlConnection).Assembly));
+    private readonly SqlConnection control;
+    private readonly XaProcedures xp;
+    private readonly string connectionString;
+    private SqlConnection? data;
+    private XaXid? active;
+    private Guid physicalId;
+    private bool disposed;
+
+    private XaResource(string connectionString)
+    {
+        this.connectionString = connectionString;
+        // DTC resolution must work even when recovery is blocking login to the application database.
+        control = new(new SqlConnectionStringBuilder(connectionString) { InitialCatalog = "master" }.ConnectionString);
+        xp = new(control);
+    }
+
+    public static XaResource Open(string connectionString)
+    {
+        _ = Propagation.Value;
+        var resource = new XaResource(IsolatedConnectionString(connectionString));
+        try
+        {
+            resource.control.Open();
+            resource.xp.Initialize();
+            return resource;
+        }
+        catch
+        {
+            resource.Dispose();
+            throw;
+        }
+    }
+
+    internal static string IsolatedConnectionString(string connectionString) =>
+        new SqlConnectionStringBuilder(connectionString)
+        {
+            Enlist = false, Pooling = false, MultipleActiveResultSets = false, ConnectRetryCount = 0
+        }.ConnectionString;
+
+    /// <summary>Returns an already-open data connection owned by this association until End.</summary>
+    public SqlConnection Start(XaXid xid, int timeoutSeconds = 60) =>
+        StartCore(xid, timeoutSeconds, trackOutcome: false, out _);
+
+    /// <summary>Starts a branch with a durable outcome registration in the application database.
+    /// Returns the SQL Server transaction ID for diagnostics. Use the full XID to verify the result.</summary>
+    public SqlConnection StartTracked(XaXid xid, out long sqlTransactionId, int timeoutSeconds = 60) =>
+        StartCore(xid, timeoutSeconds, trackOutcome: true, out sqlTransactionId);
+
+    public SqlConnection StartTracked(XaXid xid, out long sqlTransactionId, int timeoutSeconds, IsolationLevel isolation) =>
+        StartCore(xid, timeoutSeconds, trackOutcome: true, out sqlTransactionId, isolation);
+
+    private SqlConnection StartCore(XaXid xid, int timeoutSeconds, bool trackOutcome, out long sqlTransactionId,
+        IsolationLevel isolation = IsolationLevel.Unspecified)
+    {
+        RequireDetached();
+        ArgumentNullException.ThrowIfNull(xid);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(timeoutSeconds);
+        var session = new SqlConnection(connectionString);
+        bool started = false;
+        try
+        {
+            session.Open();
+            var cookie = xp.Start(xid, timeoutSeconds);
+            started = true;
+            if (cookie.Value is not byte[] { Length: > 0 and < 8000 } payload)
+                throw new InvalidDataException("XA Start did not return a complete propagation cookie.");
+            Propagation.Value.Send(session, payload);
+
+            // A server acknowledgement and a live transaction are prerequisites for handing out the connection.
+            using var probe = session.CreateCommand();
+            probe.CommandText = isolation switch
+            {
+                IsolationLevel.Unspecified => "SELECT XACT_STATE()",
+                IsolationLevel.ReadCommitted => "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SELECT XACT_STATE()",
+                IsolationLevel.Serializable => "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE; SELECT XACT_STATE()",
+                _ => throw new NotSupportedException($"Unsupported XA session isolation: {isolation}.")
+            };
+            if (Convert.ToInt32(probe.ExecuteScalar()) != 1)
+                throw new InvalidOperationException("The data session has no committable transaction after propagation.");
+
+            sqlTransactionId = trackOutcome ? XaBranchOutcomes.Register(session, connectionString, xid) : 0;
+            active = xid;
+            physicalId = session.ClientConnectionId;
+            return data = session;
+        }
+        catch (Exception startError)
+        {
+            session.Dispose();
+            if (started)
+            {
+                try
+                {
+                    // No application SQL could have run on this branch.
+                    if (xp.End(xid, success: false) != XaVote.ReadOnly) xp.Complete("rollback", xid);
+                }
+                catch (Exception cleanupError)
+                {
+                    throw new AggregateException($"XA association failed for {xid} and cleanup was not confirmed.", startError, cleanupError);
+                }
+            }
+            throw;
+        }
+    }
+
+    /// <summary>Ends work on the current branch, detaches the cookie, and releases the data connection.</summary>
+    public XaVote End(bool success = true)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (active is null || data is null) throw new InvalidOperationException("No active association.");
+        bool attached = data.State == ConnectionState.Open && data.ClientConnectionId == physicalId;
+        if (success && !attached)
+            throw new InvalidOperationException("The caller closed or replaced the enlisted physical connection. End with failure.");
+        try
+        {
+            var vote = xp.End(active, success);
+            if (attached) Propagation.Value.Send(data, null);
+            return vote;
+        }
+        finally
+        {
+            // An unacknowledged End is ambiguous. Retire the physical data session in all cases.
+            CloseAssociation();
+        }
+    }
+
+    public XaVote Prepare(XaXid xid) => Complete("prepare", xid);
+    public void Commit(XaXid xid, bool onePhase = false) => Complete("commit", xid, onePhase);
+    public void Rollback(XaXid xid) => Complete("rollback", xid);
+
+    /// <summary>Deliver an owner's recorded rollback for its unique StartTracked XID in the
+    /// original database with intact outcome history. Reserves a missing registration so a
+    /// delayed StartTracked cannot hand out a connection. Use Read for observation.</summary>
+    public void RollbackTracked(XaXid xid)
+    {
+        try { Rollback(xid); }
+        catch (XaException ex) when (ex.Status == -4) { /* Reconcile XAER_NOTA from durable evidence below. */ }
+        var outcome = XaBranchOutcomes.ConfirmRollback(connectionString, xid);
+        if (outcome != XaBranchOutcome.RolledBack)
+            throw new InvalidOperationException($"SQL Server branch {xid}: expected rollback, observed {outcome}.");
+    }
+
+    /// <summary>Acknowledges a heuristic outcome. Call only after external reconciliation.</summary>
+    public void Forget(XaXid xid) => Complete("forget", xid);
+
+    public IReadOnlyList<XaXid> Recover()
+    {
+        RequireDetached();
+        return xp.Recover();
+    }
+
+    private XaVote Complete(string operation, XaXid xid, bool onePhase = false)
+    {
+        RequireDetached();
+        ArgumentNullException.ThrowIfNull(xid);
+        return xp.Complete(operation, xid, onePhase);
+    }
+
+    private void RequireDetached()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (active is not null) throw new InvalidOperationException("End the active XA association first.");
+    }
+
+    private void CloseAssociation()
+    {
+        active = null;
+        data?.Dispose();
+        data = null;
+    }
+
+    /// <summary>Closes physical sessions. The caller owns the completion decision for every XID.</summary>
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        try { CloseAssociation(); }
+        finally { control.Dispose(); }
+    }
+}

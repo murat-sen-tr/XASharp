@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/XASharp.SqlServer.Xa/XASharp.SqlServer.Xa.csproj" />
+  </ItemGroup>
+</Project>

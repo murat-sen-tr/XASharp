@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <InternalsVisibleTo Include="XASharp.Http" />
+    <InternalsVisibleTo Include="XASharp.Tests" />
+    <ProjectReference Include="../XASharp/XASharp.csproj" />
+  </ItemGroup>
+</Project>

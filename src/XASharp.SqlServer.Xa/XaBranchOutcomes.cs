@@ -1,0 +1,90 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
+
+namespace XASharp.SqlServer.Xa;
+
+public enum XaBranchOutcome { Unknown, Committed, RolledBack }
+
+/// <summary>Durable local evidence for branches opened with XaResource.StartTracked.</summary>
+public static class XaBranchOutcomes
+{
+    internal static long Register(SqlConnection data, string connectionString, XaXid xid)
+    {
+        using var mark = data.CreateCommand();
+        mark.CommandText = """
+            INSERT dbo.XaBranchCommit (Xid, SqlTransactionId)
+            OUTPUT inserted.SqlTransactionId
+            VALUES (@xid, CURRENT_TRANSACTION_ID());
+            """;
+        mark.Parameters.Add(XidParameter(xid));
+        long transactionId = (long)mark.ExecuteScalar()!;
+
+        // Publish registration only after the server acknowledges the marker in the XA branch.
+        // A separate table lets this autocommit insert finish while the XA row is locked.
+        using var observer = new SqlConnection(connectionString);
+        observer.Open();
+        using var register = observer.CreateCommand();
+        register.CommandText = "INSERT dbo.XaBranchRegistration (Xid, SqlTransactionId) VALUES (@xid, @id)";
+        register.Parameters.Add(XidParameter(xid));
+        register.Parameters.Add("@id", SqlDbType.BigInt).Value = transactionId;
+        register.ExecuteNonQuery();
+        return transactionId;
+    }
+
+    /// <summary>Query the original writable database. A missing registration or live lock yields Unknown.
+    /// Connection and configuration failures propagate to the caller and leave the outcome unresolved.</summary>
+    public static XaBranchOutcome Read(string connectionString, XaXid xid)
+    {
+        ArgumentNullException.ThrowIfNull(xid);
+        return Read(connectionString, "r.Xid = @xid", XidParameter(xid));
+    }
+
+    /// <summary>Look up the ID returned by StartTracked in the same database and retained history.
+    /// An absent or ambiguous ID yields Unknown. Use the full XID across database lifetimes.</summary>
+    public static XaBranchOutcome Read(string connectionString, long sqlTransactionId) =>
+        Read(connectionString, "r.SqlTransactionId = @id", new SqlParameter("@id", SqlDbType.BigInt) { Value = sqlTransactionId });
+
+    internal static XaBranchOutcome ConfirmRollback(string connectionString, XaXid xid) =>
+        Read(connectionString, "r.Xid = @xid", XidParameter(xid), reserveRollback: true);
+
+    private static XaBranchOutcome Read(string connectionString, string predicate, SqlParameter key, bool reserveRollback = false)
+    {
+        var settings = new SqlConnectionStringBuilder(XaResource.IsolatedConnectionString(connectionString))
+        {
+            ApplicationIntent = ApplicationIntent.ReadWrite
+        };
+        using var observer = new SqlConnection(settings.ConnectionString);
+        observer.Open();
+        using var read = observer.CreateCommand();
+        // The registration PK is shared by StartTracked and this reservation. A late registration
+        // cannot return a usable session once recovery has claimed its XID. Leave conflicting
+        // evidence untouched, including a marker whose registration is missing.
+        const string reserve = """
+            INSERT dbo.XaBranchRegistration (Xid, SqlTransactionId)
+                SELECT @xid, NULL
+                WHERE NOT EXISTS (SELECT 1 FROM dbo.XaBranchRegistration WITH (UPDLOCK, HOLDLOCK) WHERE Xid = @xid)
+                  AND NOT EXISTS (SELECT 1 FROM dbo.XaBranchCommit WITH (UPDLOCK, HOLDLOCK) WHERE Xid = @xid);
+            """;
+        read.CommandText = $"""
+            SET LOCK_TIMEOUT 0;
+            IF ISNULL(CONVERT(nvarchar(20), DATABASEPROPERTYEX(DB_NAME(), 'Updateability')), '') <> 'READ_WRITE'
+                THROW 51003, 'XA outcome verification requires the original writable database.', 1;
+
+            {(reserveRollback ? reserve : "")}
+            -- Read both keys in a single locking statement, including a missing marker's key range.
+            -- A snapshot could hide an uncommitted insert. A lock conflict must remain unresolved.
+            SELECT CASE WHEN COUNT_BIG(*) = 1 THEN
+                    MAX(CASE WHEN c.SqlTransactionId = r.SqlTransactionId THEN 1
+                            WHEN c.Xid IS NULL THEN 2 ELSE 0 END) ELSE 0 END
+                FROM dbo.XaBranchRegistration AS r WITH (HOLDLOCK)
+                LEFT JOIN dbo.XaBranchCommit AS c WITH (UPDLOCK, HOLDLOCK) ON c.Xid = r.Xid
+                WHERE {predicate};
+            """;
+        read.Parameters.Add(key);
+        try { return (XaBranchOutcome)(int)read.ExecuteScalar()!; }
+        catch (SqlException e) when (e.Number == 1222) { return XaBranchOutcome.Unknown; }
+    }
+
+    private static SqlParameter XidParameter(XaXid xid) =>
+        new("@xid", SqlDbType.VarChar, 266) { Value = xid.ToString() };
+}

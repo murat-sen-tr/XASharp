@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../XASharp/XASharp.csproj" />
+    <ProjectReference Include="../XASharp.SqlServer.Xa/XASharp.SqlServer.Xa.csproj" />
+  </ItemGroup>
+</Project>
