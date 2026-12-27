@@ -395,17 +395,52 @@ public sealed class LastResourceTests : IDisposable
             tx.Rent("branch").Dispose();
             Assert.Throws<RecoveryRequiredException>(tx.Commit);
         }
-        using (var db = new SqliteConnection($"Data Source={Journal};Pooling=False")) // Stopped before its acknowledgement.
-        {
-            db.Open();
-            using var cmd = db.CreateCommand();
-            cmd.CommandText = "UPDATE participants SET acknowledged=0";
-            Assert.Equal(2, cmd.ExecuteNonQuery());
-        }
+        LoseAcknowledgements(expected: 2);
         using var restarted = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last });
         Assert.True(Assert.Single(restarted.RecoverPending()).Status.Complete);
         Assert.Equal(1, last.Commits);
         Assert.Equal(0, last.Confirms);
+    }
+
+    [Fact]
+    public void FailedJournalWriteLeavesTheConnectionWithTheCaller()
+    {
+        var last = new FakeLastResource("last");
+        new TransactionCoordinator(Journal, new IRecoverableResource[] { last }).Dispose();
+        ChangeJournal("CREATE TRIGGER refuse BEFORE INSERT ON participants BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last });
+        using var db = Open();
+        using var local = db.BeginTransaction();
+        using (var tx = Begin(owner))
+        {
+            Assert.ThrowsAny<Exception>(() => tx.EnlistLast("last", db, local));
+            Assert.Empty(last.Log);
+            Assert.Throws<InvalidOperationException>(tx.Commit);
+        }
+        local.Commit();
+        Assert.Equal(ConnectionState.Open, db.State);
+    }
+
+    [Fact]
+    public void RenamedLastResourceIsReportedEvenAfterItsCommitIsDecided()
+    {
+        var last = new FakeLastResource("last");
+        using (var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last }))
+        using (var tx = Begin(owner))
+        {
+            last.Enlist(tx);
+            tx.Commit();
+        }
+        LoseAcknowledgements(expected: 1);
+        var renamed = new FakeLastResource("last") { RecoveryIdentity = "elsewhere" };
+        using (var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { renamed }))
+        {
+            var result = Assert.Single(owner.RecoverPending());
+            Assert.False(result.Status.Complete);
+            Assert.Contains("no longer matches", Assert.Single(result.Errors));
+        }
+        using (var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last }))
+            Assert.True(Assert.Single(owner.RecoverPending()).Status.Complete);
     }
 
     [Fact]
@@ -417,17 +452,29 @@ public sealed class LastResourceTests : IDisposable
         last.Enlist(tx);
         using (var lease = tx.Rent("last"))
         {
-            await Task.Delay(700);
+            ((SqliteConnection)lease.Connection).CreateFunction("run_past_deadline", () => { Thread.Sleep(700); return 1L; });
+            using var cmd = lease.Connection.CreateCommand();
+            cmd.CommandText = "SELECT run_past_deadline()";
+            Assert.Equal(1L, await Task.Run(cmd.ExecuteScalar));
             Assert.False(last.LocalRolledBack);
             Assert.Null(owner.GetStatus(tx.Id).Decision);
-            using var cmd = lease.Connection.CreateCommand();
-            cmd.CommandText = "SELECT 1";
-            Assert.Equal(1L, cmd.ExecuteScalar());
         }
         Assert.True(last.LocalRolledBack);
         Assert.Equal(0, last.Commits);
         Assert.Equal(Decision.Rollback, owner.GetStatus(tx.Id).Decision);
         Assert.True(owner.GetStatus(tx.Id).Complete);
+    }
+
+    // As if the owner had stopped right after the decision.
+    private void LoseAcknowledgements(int expected) => Assert.Equal(expected, ChangeJournal("UPDATE participants SET acknowledged=0"));
+
+    private int ChangeJournal(string sql)
+    {
+        using var db = new SqliteConnection($"Data Source={Journal};Pooling=False");
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = sql;
+        return cmd.ExecuteNonQuery();
     }
 
     private static ManagedTransaction Begin(TransactionCoordinator owner) => owner.Begin(Guid.NewGuid(), Timeout, IsolationLevel.ReadCommitted);

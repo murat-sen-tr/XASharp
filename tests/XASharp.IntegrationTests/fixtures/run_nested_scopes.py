@@ -126,7 +126,7 @@ def main():
         client["SQLCLIENT_XA_HTTP_TESTS"] = "1"
     if options.custom_tables:
         client["XA_LEDGER_SCHEMA"] = "xa_ops"
-    suites, expected = ((["LastResourceTests", "CustomTableTests"], 43) if options.last_resource
+    suites, expected = ((["LastResourceTests", "CustomTableTests"], 45) if options.last_resource
         else (["HttpServiceTests"], 7) if http_services else (["NestedScopeTests"], 3))
     containers = []
     run("docker", "network", "create", "--internal", name)

@@ -1,3 +1,6 @@
+using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Logging;
 using XASharp.Http;
 using XASharp.PostgreSql;
 using XASharp.SqlServer;
@@ -53,6 +56,29 @@ public sealed class TableNameTests
     [Fact]
     public void MappedParticipantAcceptsCustomTables() =>
         Assert.Single(Mappings(), m => m.GetParameters().Any(p => p.ParameterType == typeof(PostgresHttpTables)));
+
+    // A participant restarted under other names would see no trace of earlier branches and could repeat their work.
+    [Theory]
+    [InlineData(false, "ledger", false)]
+    [InlineData(true, "ledger", true)]
+    [InlineData(true, "ledger;ops.outcome,ops.request,ops.reply", false)]
+    public async Task ParticipantRefusesCallersThatExpectOtherTables(bool custom, string expected, bool refused)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        await using var app = builder.Build();
+        app.Urls.Add("http://127.0.0.1:0");
+        var tables = custom ? new PostgresHttpTables("ops.outcome", "ops.request", "ops.reply") : null;
+        app.MapParticipantDecisions("/xa", new PostgresHttpParticipant("ledger", "Host=127.0.0.1;Port=1;Database=ledger;Timeout=2", "token", tables));
+        await app.StartAsync();
+        using var http = new HttpClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{app.Urls.Single()}/xa/{Guid.NewGuid():N}/{Guid.NewGuid():N}/rollback");
+        request.Headers.Authorization = new("Bearer", "token");
+        request.Headers.Add("X-XA-Participant", expected);
+        using var response = await http.SendAsync(request);
+        // The unreachable database answers 500 once the caller has been accepted.
+        Assert.Equal(refused ? HttpStatusCode.Conflict : HttpStatusCode.InternalServerError, response.StatusCode);
+    }
 
     private static IEnumerable<System.Reflection.MethodInfo> Mappings() =>
         typeof(PostgresParticipantEndpoints).GetMethods().Where(m => m.Name == nameof(PostgresParticipantEndpoints.MapPostgresParticipant));

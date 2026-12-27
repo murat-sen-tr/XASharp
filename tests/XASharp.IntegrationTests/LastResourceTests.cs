@@ -180,6 +180,23 @@ public sealed class LastResourceTests : IDisposable
         Assert.Equal(0, Take(last));
     }
 
+    // Rolling back a prepared branch removes its marker too. A delayed copy of the request must not prepare it again.
+    [MixedDatabaseTheory, InlineData("sql"), InlineData("pg")]
+    public void RolledBackPreparedBranchFencesALateStart(string engine)
+    {
+        var id = new BranchId(Guid.NewGuid(), Guid.NewGuid());
+        var resource = (ITransactionResource)Resource(engine);
+        using (var branch = resource.Start(id, TimeSpan.FromSeconds(30)))
+        {
+            Insert(branch.Connection, null, engine);
+            Assert.Equal(PrepareVote.Prepared, branch.Prepare());
+        }
+        resource.Resolve(id, Decision.Rollback);
+        Assert.ThrowsAny<Exception>(() => resource.Start(id, TimeSpan.FromSeconds(30)).Dispose());
+        resource.Resolve(id, Decision.Rollback);
+        Assert.Equal(0, Take(engine));
+    }
+
     [MixedDatabaseTheory, InlineData("sql"), InlineData("pg")]
     public void ConnectionToAnotherDatabaseIsRefused(string last)
     {
