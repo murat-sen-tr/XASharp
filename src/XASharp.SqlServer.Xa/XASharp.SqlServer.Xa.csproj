@@ -5,6 +5,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" Version="$(XaSqlClientVersion)" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="$(XaPkcsVersion)" Condition="'$(XaPkcsVersion)' != ''" />
+    <InternalsVisibleTo Include="XASharp.SqlServer" />
     <InternalsVisibleTo Include="XASharp.SqlServer.Xa.Tests" />
   </ItemGroup>
 </Project>

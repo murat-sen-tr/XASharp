@@ -8,9 +8,36 @@ public enum XaBranchOutcome { Unknown, Committed, RolledBack }
 /// <summary>Durable local evidence for branches opened with XaResource.StartTracked.</summary>
 public static class XaBranchOutcomes
 {
-    internal static long Register(SqlConnection data, string connectionString, XaXid xid)
+    // Same evidence for a caller's local transaction. A separate session still publishes the registration.
+    internal static void RegisterLocal(SqlConnection data, SqlTransaction transaction, string connectionString, XaXid xid)
+    {
+        using var durability = data.CreateCommand();
+        durability.Transaction = transaction;
+        durability.CommandText = "SELECT delayed_durability FROM sys.databases WHERE database_id = DB_ID()";
+        if (Convert.ToInt32(durability.ExecuteScalar()) == 2)
+            throw new NotSupportedException("DELAYED_DURABILITY = FORCED can lose an acknowledged commit after other participants commit.");
+        Register(data, new SqlConnectionStringBuilder(connectionString) { Enlist = false }.ConnectionString, xid, transaction);
+    }
+
+    // The marker must belong to the transaction that is about to commit, and its registration must be the published one.
+    internal static void RequireLocalMarker(SqlConnection data, SqlTransaction transaction, XaXid xid)
+    {
+        using var check = data.CreateCommand();
+        check.Transaction = transaction;
+        check.CommandText = """
+            SELECT COUNT(*) FROM dbo.XaBranchCommit AS c JOIN dbo.XaBranchRegistration AS r
+                ON r.Xid = c.Xid AND r.SqlTransactionId = c.SqlTransactionId
+                WHERE c.Xid = @xid AND c.SqlTransactionId = CURRENT_TRANSACTION_ID();
+            """;
+        check.Parameters.Add(XidParameter(xid));
+        if ((int)check.ExecuteScalar()! != 1)
+            throw new InvalidOperationException($"The local transaction no longer carries the marker for SQL Server branch {xid}.");
+    }
+
+    internal static long Register(SqlConnection data, string connectionString, XaXid xid, SqlTransaction? transaction = null)
     {
         using var mark = data.CreateCommand();
+        mark.Transaction = transaction;
         mark.CommandText = """
             INSERT dbo.XaBranchCommit (Xid, SqlTransactionId)
             OUTPUT inserted.SqlTransactionId

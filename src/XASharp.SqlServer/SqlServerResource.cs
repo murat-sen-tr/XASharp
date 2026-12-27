@@ -56,9 +56,26 @@ public sealed class SqlServerResource(string key, string connectionString) : IIs
         }
     }
 
-    public void Attach(BranchId id, DbConnection connection, DbTransaction transaction) => throw new NotImplementedException();
-    public void Commit(BranchId id, DbConnection connection, DbTransaction transaction) => throw new NotImplementedException();
-    public Decision Confirm(BranchId id) => throw new NotImplementedException();
+    public void Attach(BranchId id, DbConnection connection, DbTransaction transaction)
+    {
+        string database = new SqlConnectionStringBuilder(connectionString).InitialCatalog;
+        if (!string.Equals(connection.Database, database, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"The connection uses database '{connection.Database}' instead of '{database}'.", nameof(connection));
+        XaBranchOutcomes.RegisterLocal((SqlConnection)connection, (SqlTransaction)transaction, connectionString, Xid(id));
+    }
+
+    public void Commit(BranchId id, DbConnection connection, DbTransaction transaction)
+    {
+        XaBranchOutcomes.RequireLocalMarker((SqlConnection)connection, (SqlTransaction)transaction, Xid(id));
+        transaction.Commit();
+    }
+
+    public Decision Confirm(BranchId id) => XaBranchOutcomes.ConfirmRollback(connectionString, Xid(id)) switch
+    {
+        XaBranchOutcome.Committed => Decision.Commit,
+        XaBranchOutcome.RolledBack => Decision.Rollback,
+        _ => throw new InvalidOperationException($"SQL Server branch {Xid(id)} has no readable outcome yet.")
+    };
 
     private sealed class Branch(XaResource rm, XaXid xid, SqlConnection connection) : ITransactionBranch
     {
