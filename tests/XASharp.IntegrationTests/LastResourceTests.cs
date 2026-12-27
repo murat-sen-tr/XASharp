@@ -74,6 +74,53 @@ public sealed class LastResourceTests : IDisposable
         AssertOutcome(owner, tx.Id, Decision.Rollback);
     }
 
+    // Raw SQL can end or nest the transaction without the provider object knowing. A marker written then would commit on its own.
+    [MixedDatabaseTheory]
+    [InlineData("sql", "ROLLBACK"), InlineData("sql", "ROLLBACK; BEGIN TRANSACTION"), InlineData("sql", "BEGIN TRANSACTION"), InlineData("pg", "ROLLBACK")]
+    public void TransactionChangedByRawSqlCannotBeEnlisted(string last, string statement)
+    {
+        using var owner = Coordinator();
+        using var tx = Begin(owner);
+        using var connection = Connect(last);
+        using var local = connection.BeginTransaction();
+        Insert(connection, local, last);
+        connection.Execute(statement, transaction: local);
+        WorkOnBranch(tx, Other(last));
+        Assert.ThrowsAny<Exception>(() => tx.EnlistLast(last, connection, local));
+        tx.SetRollbackOnly("The last resource was refused.");
+        Assert.ThrowsAny<Exception>(tx.Commit);
+        connection.Dispose();
+        Settle(owner, tx.Id);
+        AssertOutcome(owner, tx.Id, Decision.Rollback);
+    }
+
+    // The provider's commit would only close the inner level. The server would undo the rest on disconnect.
+    [MixedDatabaseFact]
+    public void NestedTransactionLeftOpenOnSqlServerNeverCommitsTheBranch()
+    {
+        using var owner = Coordinator();
+        using var tx = Begin(owner);
+        var local = EnlistWithWork(tx, "sql");
+        WorkOnBranch(tx, "pg");
+        using (var lease = tx.Rent("sql")) lease.Connection.Execute("BEGIN TRANSACTION", transaction: local);
+        Assert.ThrowsAny<Exception>(tx.Commit);
+        Settle(owner, tx.Id);
+        AssertOutcome(owner, tx.Id, Decision.Rollback);
+    }
+
+    [MixedDatabaseFact]
+    public void EnlistmentDoesNotWaitForTheCallersOwnPool()
+    {
+        var pool = new SqlConnectionStringBuilder(BranchTests.ConnectionString)
+            { Enlist = false, MaxPoolSize = 1, ConnectTimeout = 3, ApplicationName = $"pool-{marker:N}" }.ConnectionString;
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { new SqlServerResource("sql", pool) });
+        using var tx = Begin(owner);
+        EnlistWithWork(tx, "sql", pool);
+        tx.Commit();
+        Assert.Equal(Decision.Commit, owner.GetStatus(tx.Id).Decision);
+        Assert.Equal(1, Take("sql"));
+    }
+
     [MixedDatabaseTheory]
     [InlineData("sql", true), InlineData("sql", false), InlineData("pg", true), InlineData("pg", false)]
     public async Task ConnectionLostDuringCommitIsDecidedByTheMarker(string last, bool commitReachesServer)

@@ -50,7 +50,7 @@ public sealed class CustomTableTests : IDisposable
         Assert.Equal(XaBranchOutcome.Unknown, XaBranchOutcomes.Read(Sql, xid));
         using var observer = new NpgsqlConnection(Pg);
         var pg = status.Participants.Single(p => p.Resource == "pg").Branch.Qualifier;
-        Assert.Equal(commit, observer.ExecuteScalar<bool>("SELECT committed FROM \"XaCustom\".\"Branch_Outcome\" WHERE branch_id=@pg", new { pg }));
+        Assert.Equal(commit, observer.ExecuteScalar<bool?>("SELECT committed FROM \"XaCustom\".\"Branch_Outcome\" WHERE branch_id=@pg", new { pg }));
         Assert.Equal(0, observer.ExecuteScalar<int>("SELECT count(*) FROM public.xa_branch_outcome WHERE branch_id=@pg", new { pg }));
         AssertRows(commit ? 1 : 0);
     }
@@ -78,6 +78,18 @@ public sealed class CustomTableTests : IDisposable
         Settle(original, id);
         Assert.Equal(Decision.Commit, original.GetStatus(id).Decision);
         AssertRows(1);
+    }
+
+    // A reservation lost in a server crash would let the fenced attach through. The fixture's extra column records the writer's setting.
+    [CustomTableTheory, InlineData("off", "on"), InlineData("local", "local")]
+    public void RollbackReservationIsDurableUnderAsynchronousDefaults(string configured, string expected)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(Pg) { Options = $"-c synchronous_commit={configured}" };
+        var id = new BranchId(Guid.NewGuid(), Guid.NewGuid());
+        Assert.Equal(Decision.Rollback, new PostgresResource("pg", settings.ConnectionString, PgTable).Confirm(id));
+        using var observer = new NpgsqlConnection(Pg);
+        Assert.Equal(expected, observer.ExecuteScalar<string>(
+            "SELECT writer_synchronous_commit FROM \"XaCustom\".\"Branch_Outcome\" WHERE branch_id=@pg", new { pg = id.Qualifier }));
     }
 
     private static IRecoverableResource[] Custom() => [new SqlServerResource("sql", Sql, SqlTables), new PostgresResource("pg", Pg, PgTable)];

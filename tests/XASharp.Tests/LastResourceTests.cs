@@ -164,6 +164,81 @@ public sealed class LastResourceTests : IDisposable
         Assert.Equal(ConnectionState.Open, one.State);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FinishedLocalTransactionIsRefusedBeforeAnythingIsJournaled(bool committed)
+    {
+        var last = new FakeLastResource("last");
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last });
+        using var tx = Begin(owner);
+        using var db = Open();
+        using var local = new FinishedTransaction(db.BeginTransaction());
+        if (committed) local.Commit();
+        else local.Rollback();
+        Assert.Throws<ArgumentException>(() => tx.EnlistLast("last", db, local));
+        Assert.Empty(last.Log);
+        Assert.Empty(owner.GetStatus(tx.Id).Participants);
+    }
+
+    [Fact]
+    public void RefusedEnlistmentLeavesTheConnectionWithTheCaller()
+    {
+        var last = new FakeLastResource("last");
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last });
+        using var db = Open();
+        using var local = db.BeginTransaction();
+        using (var tx = Begin(owner))
+        {
+            tx.SetRollbackOnly("earlier failure");
+            Assert.Throws<InvalidOperationException>(() => tx.EnlistLast("last", db, local));
+        }
+        local.Commit();
+        Assert.Equal(ConnectionState.Open, db.State);
+    }
+
+    // A disposed provider transaction can already serve another caller of the same pooled session.
+    [Fact]
+    public void LostCommitReleasesTheLocalTransactionOnceBeforeTheOutcomeIsRead()
+    {
+        var last = new FakeLastResource("last") { LoseCommitReply = true };
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last });
+        using var tx = Begin(owner);
+        var db = Open();
+        var local = new FinishedTransaction(db.BeginTransaction());
+        tx.EnlistLast("last", db, local);
+        last.OnConfirm = () => local.Calls.Add("confirm");
+        Assert.Throws<InvalidOperationException>(tx.Commit);
+        Assert.Equal(["dispose", "confirm"], local.Calls);
+    }
+
+    [Fact]
+    public void RenamedBranchKeepsTheCorrectDecisionAndOnlyWithholdsDelivery()
+    {
+        var branch = new FakeBranchResource("branch");
+        var last = new FakeLastResource("last") { LoseCommitReply = true, CommitReachesServer = true, Unreadable = true };
+        using (var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last }))
+        using (var tx = Begin(owner))
+        {
+            last.Enlist(tx);
+            tx.Rent("branch").Dispose();
+            Assert.Throws<RecoveryRequiredException>(tx.Commit);
+        }
+        last.Unreadable = false;
+        var renamed = new FakeBranchResource("branch") { RecoveryIdentity = "elsewhere" };
+        using (var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { renamed, last }))
+        {
+            var result = Assert.Single(owner.RecoverPending());
+            Assert.Equal(Decision.Commit, result.Status.Decision);
+            Assert.False(result.Status.Complete);
+            Assert.Single(result.Errors);
+            Assert.Empty(renamed.Deliveries);
+        }
+        using (var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last }))
+            Assert.True(Assert.Single(owner.RecoverPending()).Status.Complete);
+        Assert.Equal(Decision.Commit, Assert.Single(branch.Deliveries));
+    }
+
     [Fact]
     public void LastResourceConnectionIsLeasedExclusivelyAndBlocksCompletion()
     {
@@ -360,6 +435,24 @@ public sealed class LastResourceTests : IDisposable
         var db = new SqliteConnection("Data Source=:memory:");
         db.Open();
         return db;
+    }
+
+    // Npgsql keeps Connection set until disposal, even after the transaction has finished.
+    private sealed class FinishedTransaction(DbTransaction inner) : DbTransaction
+    {
+        private readonly DbConnection connection = inner.Connection!;
+        private bool finished;
+        public List<string> Calls { get; } = [];
+        protected override DbConnection? DbConnection => connection;
+        public override IsolationLevel IsolationLevel =>
+            finished ? throw new InvalidOperationException("This transaction has completed.") : IsolationLevel.ReadCommitted;
+        public override void Commit() { Calls.Add("commit"); inner.Commit(); finished = true; }
+        public override void Rollback() { Calls.Add("rollback"); inner.Rollback(); finished = true; }
+        protected override void Dispose(bool disposing)
+        {
+            Calls.Add("dispose");
+            if (disposing) inner.Dispose();
+        }
     }
 
     private sealed class BranchAndLast(string key) : IIsolatedTransactionResource, ILastResource

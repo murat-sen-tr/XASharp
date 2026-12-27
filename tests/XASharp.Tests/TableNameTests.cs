@@ -36,6 +36,27 @@ public sealed class TableNameTests
         Assert.Equal(identities.Length, identities.Distinct().Count());
     }
 
+    // Optional parameters replace a signature instead of adding one. Applications compiled earlier look up the exact one.
+    [Fact]
+    public void SignaturesCompiledAgainstPreview3StillExist()
+    {
+        Type text = typeof(string);
+        Assert.NotNull(typeof(SqlServerResource).GetConstructor([text, text]));
+        Assert.NotNull(typeof(PostgresResource).GetConstructor([text, text]));
+        Assert.NotNull(typeof(PostgresHttpParticipant).GetConstructor([text, text, text]));
+        Assert.NotNull(typeof(XaResource).GetMethod(nameof(XaResource.Open), [text]));
+        Assert.NotNull(typeof(XaBranchOutcomes).GetMethod(nameof(XaBranchOutcomes.Read), [text, typeof(XaXid)]));
+        Assert.NotNull(typeof(XaBranchOutcomes).GetMethod(nameof(XaBranchOutcomes.Read), [text, typeof(long)]));
+        Assert.Single(Mappings(), m => m.GetParameters().Length == 6);
+    }
+
+    [Fact]
+    public void MappedParticipantAcceptsCustomTables() =>
+        Assert.Single(Mappings(), m => m.GetParameters().Any(p => p.ParameterType == typeof(PostgresHttpTables)));
+
+    private static IEnumerable<System.Reflection.MethodInfo> Mappings() =>
+        typeof(PostgresParticipantEndpoints).GetMethods().Where(m => m.Name == nameof(PostgresParticipantEndpoints.MapPostgresParticipant));
+
     [Theory]
     [InlineData("")]
     [InlineData("outcome")]
