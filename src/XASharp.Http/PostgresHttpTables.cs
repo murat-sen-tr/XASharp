@@ -34,6 +34,6 @@ public sealed partial class PostgresHttpTables
         return (Outcome, Request, Reply) == (Default.Outcome, Default.Request, Default.Reply) ? participant : $"{participant};{Outcome},{Request},{Reply}";
     }
 
-    [GeneratedRegex(@";\w+\.\w+,\w+\.\w+,\w+\.\w+\z")]
+    [GeneratedRegex(@";[A-Za-z_]\w{0,62}\.[A-Za-z_]\w{0,62}(,[A-Za-z_]\w{0,62}\.[A-Za-z_]\w{0,62}){2}\z", RegexOptions.ECMAScript)]
     private static partial Regex Expanded();
 }

@@ -24,6 +24,7 @@ Existing code and outcome tables work unchanged. The coordinator adds one column
 
 - An open local transaction can decide the outcome as the last resource, so work on one database needs no prepare. [Usage](https://github.com/murat-sen-tr/XASharp/blob/main/docs/transaction-coordinator.md#let-an-open-local-transaction-decide)
 - `TransactionCoordinator.Begin` accepts your own transaction ID and an isolation level.
+- An HTTP participant's own name can no longer end in three table names, as in `ledger;a.b,c.d,e.f`. That form now identifies custom tables. Other names are unchanged.
 - The outcome tables can have other names. [Setup](https://github.com/murat-sen-tr/XASharp/blob/main/docs/sqlserver-configuration.md#other-table-names)
 
 ## Upgrading from 0.1.0-preview.2
