@@ -75,6 +75,17 @@ public sealed class TransactionCoordinator : IDisposable
     internal IRecoverableResource Resource(string key) => resources.TryGetValue(key, out var value)
         ? value : throw new KeyNotFoundException($"No resource registered for '{key}'.");
 
+    private IRecoverableResource Resource(ParticipantStatus participant)
+    {
+        var resource = Resource(participant.Resource);
+        return resource.RecoveryIdentity == participant.RecoveryIdentity ? resource
+            : throw new InvalidOperationException("Resource configuration no longer matches the journal.");
+    }
+
+    private Decision Confirm(ParticipantStatus participant) => Resource(participant) is ILastResource last
+        ? last.Confirm(participant.Branch)
+        : throw new InvalidOperationException("The journaled last resource is registered as a different kind of resource.");
+
     internal RecoveryResult Deliver(Guid id)
     {
         var snapshot = Journal.Read(id);
@@ -84,10 +95,10 @@ public sealed class TransactionCoordinator : IDisposable
         {
             try
             {
-                var resource = Resource(participant.Resource);
-                if (resource.RecoveryIdentity != participant.RecoveryIdentity)
-                    throw new InvalidOperationException("Resource configuration no longer matches the journal.");
-                resource.Resolve(participant.Branch, decision);
+                // A commit is only ever recorded after the last resource has committed, so there is nothing left to deliver.
+                if (!participant.LastResource) Resource(participant).Resolve(participant.Branch, decision);
+                else if (decision != Decision.Commit && Confirm(participant) != decision)
+                    throw new InvalidOperationException($"The last resource contradicts the recorded {decision}.");
                 Journal.Acknowledge(participant.Branch);
             }
             catch (Exception ex) { errors.Add($"{participant.Resource}: {ex.Message}"); }
@@ -108,7 +119,22 @@ public sealed class TransactionCoordinator : IDisposable
             var results = new List<RecoveryResult>();
             foreach (var id in abandoned)
             {
-                if (Journal.Read(id).Decision is null) Journal.Decide(id, Decision.Rollback);
+                var status = Journal.Read(id);
+                if (status.Decision is null)
+                {
+                    var decision = Decision.Rollback;
+                    if (status.Participants.SingleOrDefault(p => p.LastResource) is { } last)
+                    {
+                        // The last resource may have committed before the decision was journaled. Ask it before presuming rollback.
+                        try { decision = Confirm(last); }
+                        catch (Exception ex)
+                        {
+                            results.Add(new(status, [$"{last.Resource}: {ex.Message}"]));
+                            continue;
+                        }
+                    }
+                    Journal.Decide(id, decision);
+                }
                 results.Add(Deliver(id));
             }
             return results;

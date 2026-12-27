@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 
 namespace XASharp;
 
@@ -16,6 +17,23 @@ public sealed class ManagedTransaction : IDisposable
         }
     }
 
+    // The caller's local transaction. It never prepares: its commit decides the global transaction.
+    private sealed class LastBranch(ILastResource resource, BranchId id, DbConnection connection, DbTransaction local) : ITransactionBranch
+    {
+        public BranchId Id => id;
+        public DbConnection Connection => connection;
+        public void Attach() => resource.Attach(id, connection, local);
+        public void Commit() => resource.Commit(id, connection, local);
+        public Decision Confirm() => resource.Confirm(id);
+        public PrepareVote Prepare() => throw new InvalidOperationException("A last resource does not vote.");
+        public void EndForRollback() => local.Rollback();
+        public void Dispose()
+        {
+            try { local.Dispose(); }
+            finally { connection.Dispose(); }
+        }
+    }
+
     private readonly object gate = new();
     private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
     private sealed class RemoteEntry(BranchId id, Action<BranchId, int>? prepare)
@@ -26,6 +44,7 @@ public sealed class ManagedTransaction : IDisposable
         public bool Busy { get; set; }
     }
     private readonly Dictionary<string, RemoteEntry> remoteRequests = new(StringComparer.Ordinal);
+    private LastBranch? last;
     private int pendingRequests;
     private readonly ITimer timer;
     private readonly IsolationLevel? isolation;
@@ -92,11 +111,41 @@ public sealed class ManagedTransaction : IDisposable
     }
 
     /// <summary>
-    /// Enlists the caller's open connection and local transaction as the resource that decides this transaction.
-    /// Ownership of both passes to this transaction. Use the connection through Rent afterwards.
+    /// Enlists the caller's open connection and local transaction as the resource whose commit decides this transaction.
+    /// An invalid argument leaves the connection with the caller. After that, ownership passes to this transaction even
+    /// when enlistment fails: use the connection through <see cref="Rent"/>, and do not commit or roll back directly.
     /// </summary>
-    public void EnlistLast(string resourceKey, System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction) =>
-        throw new NotImplementedException();
+    public void EnlistLast(string resourceKey, DbConnection connection, DbTransaction transaction)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(transaction);
+        if (transaction.Connection != connection || connection.State != ConnectionState.Open)
+            throw new ArgumentException("Supply an open connection with its own active local transaction.", nameof(transaction));
+        lock (gate)
+        {
+            EnsureActive();
+            CheckDeadline();
+            if (rollbackReason is not null) throw new InvalidOperationException("Transaction is rollback-only.", rollbackReason);
+            var resource = Coordinator.Resource(resourceKey) as ILastResource
+                ?? throw new InvalidOperationException($"Resource '{resourceKey}' cannot be a last resource.");
+            if (last is not null) throw new InvalidOperationException("The transaction already has a last resource.");
+            if (entries.ContainsKey(resourceKey) || remoteRequests.ContainsKey(resourceKey))
+                throw new InvalidOperationException($"Resource '{resourceKey}' is already enlisted.");
+            last = new(resource, new BranchId(Id, Guid.NewGuid()), connection, transaction);
+            var entry = new Entry(last.Id, last);
+            entries.Add(resourceKey, entry);
+            connection.StateChange += entry.Observe;
+            try
+            {
+                // The roster comes first: recovery must know which marker to look for before one can exist.
+                Coordinator.Journal.Enlist(resource, last.Id, lastResource: true);
+                last.Attach();
+                CheckDeadline();
+                if (rollbackReason is not null) throw rollbackReason;
+            }
+            catch (Exception ex) { rollbackReason ??= ex; throw; }
+        }
+    }
 
     private void Release(Entry entry)
     {
@@ -182,7 +231,7 @@ public sealed class ManagedTransaction : IDisposable
                 if (entry.Disconnected) rollbackReason ??= new InvalidOperationException("An enlisted physical connection was lost.");
             }
             if (commitRequested) Prepare();
-            var decision = commitRequested && rollbackReason is null ? Decision.Commit : Decision.Rollback;
+            var decision = commitRequested && rollbackReason is null ? CommitLast() : Decision.Rollback;
 
             // Once the decision write is attempted, an I/O error must be resolved by rereading the journal.
             Coordinator.Journal.Decide(Id, decision);
@@ -211,6 +260,26 @@ public sealed class ManagedTransaction : IDisposable
             throw new InvalidOperationException($"Transaction {Id} was rolled back.", rollbackReason);
     }
 
+    // Every other participant is prepared. An exception from here leaves the transaction undecided for recovery.
+    private Decision CommitLast()
+    {
+        if (last is null) return Decision.Commit;
+        try
+        {
+            last.Commit();
+            return Decision.Commit;
+        }
+        catch (Exception ex)
+        {
+            // The error does not say whether the commit reached the server. Only the marker does, and this session may lock it.
+            try { last.Dispose(); }
+            catch { /* Confirm uses its own connection and refuses to decide while the marker is locked. */ }
+            var decision = last.Confirm();
+            if (decision != Decision.Commit) rollbackReason ??= ex;
+            return decision;
+        }
+    }
+
     private void Prepare()
     {
         try
@@ -219,6 +288,7 @@ public sealed class ManagedTransaction : IDisposable
             foreach (var entry in entries.Values)
             {
                 if (rollbackReason is not null) return;
+                if (entry.Branch == last) continue;
                 switch (entry.Branch.Prepare())
                 {
                     case PrepareVote.ReadOnly: Coordinator.Journal.Acknowledge(entry.Id); break;
