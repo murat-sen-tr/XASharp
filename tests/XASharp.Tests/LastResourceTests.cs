@@ -447,12 +447,13 @@ public sealed class LastResourceTests : IDisposable
     public async Task ExpiryWaitsForTheRunningCommandOnTheLastResource()
     {
         var last = new FakeLastResource("last");
-        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last });
+        var clock = new ExpiryObserver();
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last }, clock);
         using var tx = owner.Begin(Guid.NewGuid(), TimeSpan.FromMilliseconds(300), IsolationLevel.ReadCommitted);
         last.Enlist(tx);
         using (var lease = tx.Rent("last"))
         {
-            ((SqliteConnection)lease.Connection).CreateFunction("run_past_deadline", () => { Thread.Sleep(700); return 1L; });
+            ((SqliteConnection)lease.Connection).CreateFunction("run_past_deadline", () => clock.Expired.Wait(TimeSpan.FromSeconds(10)) ? 1L : 0L);
             using var cmd = lease.Connection.CreateCommand();
             cmd.CommandText = "SELECT run_past_deadline()";
             Assert.Equal(1L, await Task.Run(cmd.ExecuteScalar));
@@ -483,6 +484,13 @@ public sealed class LastResourceTests : IDisposable
         var db = new SqliteConnection("Data Source=:memory:");
         db.Open();
         return db;
+    }
+
+    private sealed class ExpiryObserver : TimeProvider
+    {
+        public ManualResetEventSlim Expired { get; } = new();
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            base.CreateTimer(argument => { callback(argument); Expired.Set(); }, state, dueTime, period);
     }
 
     // Npgsql keeps Connection set until disposal, even after the transaction has finished.

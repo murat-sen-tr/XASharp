@@ -80,6 +80,16 @@ public sealed class TableNameTests
         Assert.Equal(refused ? HttpStatusCode.Conflict : HttpStatusCode.InternalServerError, response.StatusCode);
     }
 
+    // Otherwise a base name copied from a caller's configuration would look the same as the original tables.
+    [Fact]
+    public void AnAlreadyExpandedIdentityIsNotAParticipantName()
+    {
+        var tables = new PostgresHttpTables("ops.outcome", "ops.request", "ops.reply");
+        Assert.Equal("ledger;v1", new PostgresHttpTables().Identify("ledger;v1"));
+        Assert.Throws<ArgumentException>(() => tables.Identify(tables.Identify("ledger")));
+        Assert.Throws<ArgumentException>(() => new PostgresHttpParticipant(tables.Identify("ledger"), Pg, "token"));
+    }
+
     private static IEnumerable<System.Reflection.MethodInfo> Mappings() =>
         typeof(PostgresParticipantEndpoints).GetMethods().Where(m => m.Name == nameof(PostgresParticipantEndpoints.MapPostgresParticipant));
 

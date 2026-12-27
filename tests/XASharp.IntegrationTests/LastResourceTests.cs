@@ -231,23 +231,37 @@ public sealed class LastResourceTests : IDisposable
     [InlineData("sql", "decided", true), InlineData("pg", "decided", true)]
     public async Task KilledOwnerRecoversToTheLastResourcesOutcome(string last, string checkpoint, bool commit)
     {
+        var (exitCode, output) = await RunSample("write-last", Journal, marker.ToString(), last, checkpoint);
+        Assert.Contains($"Crash checkpoint {checkpoint}", output);
+        Assert.NotEqual(0, exitCode);
+        var id = Guid.Parse(output.Split('\n').Single(line => line.StartsWith("Transaction "))[12..].Trim());
+        using (var owner = Coordinator())
+        {
+            var before = owner.GetStatus(id);
+            Assert.Equal(checkpoint == "decided" ? Decision.Commit : (Decision?)null, before.Decision);
+            Assert.Equal(last, Assert.Single(before.Participants, p => p.LastResource).Resource);
+        }
+
+        // Recover with the command that the documentation gives to operators.
+        for (int attempt = 0; (await RunSample("recover", Journal)).ExitCode != 0; attempt++)
+        {
+            Assert.True(attempt < 20, "The recovery command did not complete the transaction.");
+            await Task.Delay(500);
+        }
+        using var recovered = Coordinator();
+        AssertOutcome(recovered, id, commit ? Decision.Commit : Decision.Rollback);
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunSample(params string[] arguments)
+    {
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true };
-        foreach (var arg in new[] { Path.Combine(AppContext.BaseDirectory, "XASharp.Samples.CrashRecovery.dll"), "write-last", Journal, marker.ToString(), last, checkpoint })
-            start.ArgumentList.Add(arg);
+        foreach (var argument in arguments.Prepend(Path.Combine(AppContext.BaseDirectory, "XASharp.Samples.CrashRecovery.dll")))
+            start.ArgumentList.Add(argument);
         using var child = Process.Start(start)!;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var output = await child.StandardOutput.ReadToEndAsync(deadline.Token);
         await child.WaitForExitAsync(deadline.Token);
-        Assert.Contains($"Crash checkpoint {checkpoint}", output);
-        Assert.NotEqual(0, child.ExitCode);
-        var id = Guid.Parse(output.Split('\n').Single(line => line.StartsWith("Transaction "))[12..].Trim());
-
-        using var owner = Coordinator();
-        var before = owner.GetStatus(id);
-        Assert.Equal(checkpoint == "decided" ? Decision.Commit : (Decision?)null, before.Decision);
-        Assert.Equal(last, Assert.Single(before.Participants, p => p.LastResource).Resource);
-        Settle(owner, id);
-        AssertOutcome(owner, id, commit ? Decision.Commit : Decision.Rollback);
+        return (child.ExitCode, output);
     }
 
     private static string Other(string engine) => engine == "sql" ? "pg" : "sql";
