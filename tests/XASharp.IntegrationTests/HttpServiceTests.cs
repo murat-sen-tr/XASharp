@@ -48,8 +48,10 @@ public sealed class HttpServiceTests
         var order = Guid.NewGuid();
         var directory = Directory.CreateTempSubdirectory("http-xa-");
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        const string identity = "test-ledger-v1";
-        var shared = new Dictionary<string,string> { ["XA_SERVICE_TOKEN"] = token, ["XA_LEDGER_ID"] = identity };
+        const string name = "test-ledger-v1";
+        var identity = Environment.GetEnvironmentVariable("XA_LEDGER_SCHEMA") is { Length: > 0 } schema
+            ? $"{name};{schema}.outcome,{schema}.request,{schema}.reply" : name;
+        var shared = new Dictionary<string,string> { ["XA_SERVICE_TOKEN"] = token, ["XA_LEDGER_ID"] = name };
         Dictionary<string,string> ledgerEnv = new(shared) { ["XA_SERVICE_ROLE"] = "ledger", ["XA_POSTGRES"] = pg };
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var ct = deadline.Token;

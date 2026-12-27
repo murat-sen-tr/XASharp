@@ -29,7 +29,7 @@ public static class PostgresParticipantEndpoints
                     await write(db, request.Work, ct);
                     return BusinessReply.Empty;
                 }, ct);
-            return reply.Successful ? Results.Ok(new BranchReply(id, identity, "prepared")) : Results.StatusCode(reply.Status);
+            return reply.Successful ? Results.Ok(new BranchReply(id, participant.Identity, "prepared")) : Results.StatusCode(reply.Status);
         });
     }
 

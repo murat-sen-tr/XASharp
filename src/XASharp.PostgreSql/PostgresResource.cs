@@ -61,7 +61,8 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
         {
             string verb = decision == Decision.Commit ? "COMMIT" : "ROLLBACK";
             Execute(connection, $"{verb} PREPARED {Gid(id)}");
-            return;
+            if (decision == Decision.Commit) return;
+            // The branch took its marker with it. Without a reservation, a delayed duplicate could prepare the branch again.
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedObject)
         {

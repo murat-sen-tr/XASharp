@@ -96,7 +96,8 @@ public sealed class TransactionCoordinator : IDisposable
             try
             {
                 // A commit is only ever recorded after the last resource has committed, so there is nothing left to deliver.
-                if (!participant.LastResource) Resource(participant).Resolve(participant.Branch, decision);
+                var resource = Resource(participant);
+                if (!participant.LastResource) resource.Resolve(participant.Branch, decision);
                 else if (decision != Decision.Commit && Confirm(participant) != decision)
                     throw new InvalidOperationException($"The last resource contradicts the recorded {decision}.");
                 Journal.Acknowledge(participant.Branch);

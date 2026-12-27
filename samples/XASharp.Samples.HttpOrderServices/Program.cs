@@ -10,10 +10,10 @@ var builder = WebApplication.CreateBuilder(args);
 var token = Required("XA_SERVICE_TOKEN");
 var identity = Required("XA_LEDGER_ID");
 var role = Required("XA_SERVICE_ROLE");
+var tables = Environment.GetEnvironmentVariable("XA_LEDGER_SCHEMA") is { Length: > 0 } schema
+    ? new PostgresHttpTables($"{schema}.outcome", $"{schema}.request", $"{schema}.reply") : new();
 if (role == "ledger")
 {
-    var tables = Environment.GetEnvironmentVariable("XA_LEDGER_SCHEMA") is { Length: > 0 } schema
-        ? new PostgresHttpTables($"{schema}.outcome", $"{schema}.request", $"{schema}.reply") : null;
     var participant = new PostgresHttpParticipant(identity, Required("XA_POSTGRES"), token, tables);
     builder.Services.AddSingleton(participant.DataSource);
     var ledgerApp = builder.Build();
@@ -42,7 +42,7 @@ if (role == "ledger")
 }
 if (role != "orders") throw new ArgumentException("Expected orders or ledger.");
 var ledgerEndpoint = new Uri(Required("XA_LEDGER_URL"));
-using var remote = new HttpTransactionResource("ledger", ledgerEndpoint, identity, token);
+using var remote = new HttpTransactionResource("ledger", ledgerEndpoint, tables.Identify(identity), token);
 using var coordinator = new TransactionCoordinator(Required("XA_JOURNAL"),
     [new SqlServerResource("orders", Required("XA_MSSQL")), remote],
     createJournalIfMissing: Environment.GetEnvironmentVariable("XA_CREATE_JOURNAL") == "1");

@@ -60,11 +60,13 @@ Pass the same names when the application starts.
 ```csharp
 new SqlServerResource("orders", sqlConnectionString, new XaOutcomeTables("ops.XaBranchRegistration", "ops.XaBranchCommit"));
 new PostgresResource("ledger", pgConnectionString, "ops.xa_branch_outcome");
-new PostgresHttpParticipant(identity, pgConnectionString, token,
-    new PostgresHttpTables("ops.xa_branch_outcome", "ops.xa_http_request", "ops.xa_http_reply"));
+
+var tables = new PostgresHttpTables("ops.xa_branch_outcome", "ops.xa_http_request", "ops.xa_http_reply");
+new PostgresHttpParticipant(identity, pgConnectionString, token, tables);
+new HttpTransactionResource("ledger", endpoint, tables.Identify(identity), token); // In the calling service.
 ```
 
-A name other than the default becomes part of the resource's recovery identity. Finish all pending work before changing it.
+A name other than the default becomes part of the resource's recovery identity. Finish all pending work before changing it. An HTTP participant with other names answers `409` until the calling service uses the same `Identify` result. This keeps a renamed participant from repeating work that it can no longer see.
 
 ```sh
 dotnet test tests/XASharp.IntegrationTests -c Release

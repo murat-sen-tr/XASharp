@@ -5,6 +5,7 @@ namespace XASharp.Http;
 /// <summary>Names of the participant's tables as schema.table. Keep them unchanged while any branch is pending.</summary>
 public sealed class PostgresHttpTables
 {
+    internal static readonly PostgresHttpTables Default = new();
     internal string QuotedOutcome { get; }
     internal string QuotedRequest { get; }
     internal string QuotedReply { get; }
@@ -22,4 +23,9 @@ public sealed class PostgresHttpTables
             throw new ArgumentException("Outcomes, requests and replies need separate tables.");
         (Outcome, Request, Reply) = (outcome, request, reply);
     }
+
+    /// <summary>The identity that callers of a participant with these tables must configure. Default names leave it unchanged.
+    /// Both sides refuse to work together after a rename, because the new tables hold no trace of earlier branches.</summary>
+    public string Identify(string participant) =>
+        (Outcome, Request, Reply) == (Default.Outcome, Default.Request, Default.Reply) ? participant : $"{participant};{Outcome},{Request},{Reply}";
 }

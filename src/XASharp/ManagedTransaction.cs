@@ -119,9 +119,9 @@ public sealed class ManagedTransaction : IDisposable
 
     /// <summary>
     /// Enlists the caller's open connection and local transaction as the resource whose commit decides this transaction.
-    /// A call refused before anything is journaled (invalid arguments, an unknown or already enlisted resource, a
-    /// transaction that is finished, expired or rollback-only) leaves the connection with the caller. After that,
-    /// ownership passes to this transaction even when enlistment fails: use the connection through <see cref="Rent"/>,
+    /// A call that fails before the participant is journaled (invalid arguments, an unknown or already enlisted resource,
+    /// a transaction that is finished, expired or rollback-only, a failed journal write) leaves the connection with the
+    /// caller. After that, ownership passes to this transaction even when enlistment fails: use the connection through <see cref="Rent"/>,
     /// and do not commit or roll back directly.
     /// </summary>
     public void EnlistLast(string resourceKey, DbConnection connection, DbTransaction transaction)
@@ -140,14 +140,15 @@ public sealed class ManagedTransaction : IDisposable
             if (last is not null) throw new InvalidOperationException("The transaction already has a last resource.");
             if (entries.ContainsKey(resourceKey) || remoteRequests.ContainsKey(resourceKey))
                 throw new InvalidOperationException($"Resource '{resourceKey}' is already enlisted.");
-            last = new(resource, new BranchId(Id, Guid.NewGuid()), connection, transaction);
-            var entry = new Entry(last.Id, last);
-            entries.Add(resourceKey, entry);
-            connection.StateChange += entry.Observe;
             try
             {
                 // The roster comes first: recovery must know which marker to look for before one can exist.
-                Coordinator.Journal.Enlist(resource, last.Id, lastResource: true);
+                var branch = new BranchId(Id, Guid.NewGuid());
+                Coordinator.Journal.Enlist(resource, branch, lastResource: true);
+                last = new(resource, branch, connection, transaction);
+                var entry = new Entry(branch, last);
+                entries.Add(resourceKey, entry);
+                connection.StateChange += entry.Observe;
                 last.Attach();
                 CheckDeadline();
                 if (rollbackReason is not null) throw rollbackReason;

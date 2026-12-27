@@ -30,10 +30,10 @@ public sealed partial class PostgresHttpParticipant
 
     public PostgresHttpParticipant(string identity, string connectionString, string token, PostgresHttpTables? tables)
     {
-        this.tables = tables ??= new();
+        this.tables = tables ??= PostgresHttpTables.Default;
         ArgumentException.ThrowIfNullOrWhiteSpace(identity);
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
-        Identity = identity;
+        Identity = tables.Identify(identity);
         secret = SHA256.HashData(Encoding.UTF8.GetBytes($"Bearer {token}"));
         pg = new PostgresResource(identity, connectionString, tables.Outcome);
         controlConnection = new NpgsqlConnectionStringBuilder(connectionString)
