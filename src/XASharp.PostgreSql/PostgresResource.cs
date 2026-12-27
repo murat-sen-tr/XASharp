@@ -3,7 +3,7 @@ using Npgsql;
 
 namespace XASharp.PostgreSql;
 
-public sealed class PostgresResource : IIsolatedTransactionResource
+public sealed class PostgresResource : IIsolatedTransactionResource, ILastResource
 {
     private readonly string connectionString;
     public string Key { get; }
@@ -71,6 +71,10 @@ public sealed class PostgresResource : IIsolatedTransactionResource
         if (cmd.ExecuteScalar() is not bool committed || committed != (decision == Decision.Commit))
             throw new InvalidOperationException($"Cannot confirm {decision} for PostgreSQL branch {id}.");
     }
+
+    public void Attach(BranchId id, DbConnection connection, DbTransaction transaction) => throw new NotImplementedException();
+    public void Commit(BranchId id, DbConnection connection, DbTransaction transaction) => throw new NotImplementedException();
+    public Decision Confirm(BranchId id) => throw new NotImplementedException();
 
     private static void Mark(NpgsqlConnection connection, BranchId id, bool committed)
     {

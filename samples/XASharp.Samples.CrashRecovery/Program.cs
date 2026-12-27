@@ -6,14 +6,21 @@ using XASharp.PostgreSql;
 using XASharp.Samples.CrashRecovery;
 using XASharp.SqlServer;
 
-if (args.Length < 2 || args[0] is not ("write" or "recover"))
-    throw new ArgumentException("Use write <journal> <marker-guid> [crash-point], or recover <journal>.");
+if (args.Length < 2 || args[0] is not ("write" or "write-last" or "recover"))
+    throw new ArgumentException("Use write <journal> <marker-guid> [crash-point], write-last <journal> <marker-guid> <sql|pg> [crash-point], or recover <journal>.");
 
 var sql = Environment.GetEnvironmentVariable("SQLCLIENT_XA_TEST_CONNECTION");
 var pg = Environment.GetEnvironmentVariable("SQLCLIENT_XA_POSTGRES_CONNECTION");
 if (new SqlConnectionStringBuilder(sql).InitialCatalog != "SqlClientXaTest" ||
     new NpgsqlConnectionStringBuilder(pg).Database != "sqlclient_xa_test")
     throw new InvalidOperationException("Configure both dedicated test databases.");
+
+if (args[0] == "write-last")
+{
+    if (args.Length is < 4 or > 5) throw new ArgumentException("Supply a marker GUID and the last resource.");
+    LastResourceWriter.Run(args[1], Guid.Parse(args[2]), args[3], args.ElementAtOrDefault(4), sql!, pg!);
+    return;
+}
 
 var checkpoint = args.Length == 4 ? args[3] : null;
 if (checkpoint is not (null or "before-sql-start" or "hold-sql-registration" or "before-prepare" or "sql-prepared" or "all-prepared" or "hold-prepared" or "commit-decided" or "sql-delivered" or "pg-delivered"))

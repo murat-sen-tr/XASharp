@@ -4,7 +4,7 @@ using XASharp.SqlServer.Xa;
 
 namespace XASharp.SqlServer;
 
-public sealed class SqlServerResource(string key, string connectionString) : IIsolatedTransactionResource
+public sealed class SqlServerResource(string key, string connectionString) : IIsolatedTransactionResource, ILastResource
 {
     public string Key { get; } = key;
 
@@ -55,6 +55,10 @@ public sealed class SqlServerResource(string key, string connectionString) : IIs
                 throw new InvalidOperationException($"SQL Server branch {xid}: expected commit, observed {actual}.", ex);
         }
     }
+
+    public void Attach(BranchId id, DbConnection connection, DbTransaction transaction) => throw new NotImplementedException();
+    public void Commit(BranchId id, DbConnection connection, DbTransaction transaction) => throw new NotImplementedException();
+    public Decision Confirm(BranchId id) => throw new NotImplementedException();
 
     private sealed class Branch(XaResource rm, XaXid xid, SqlConnection connection) : ITransactionBranch
     {
