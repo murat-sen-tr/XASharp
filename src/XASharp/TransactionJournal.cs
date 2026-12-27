@@ -31,6 +31,7 @@ internal sealed class TransactionJournal : IDisposable
                 PRAGMA synchronous=EXTRA;
                 PRAGMA fullfsync=ON;
                 """);
+            UpgradeParticipants();
             if (createIfMissing) Execute("""
                 BEGIN EXCLUSIVE;
                 CREATE TABLE IF NOT EXISTS transactions (
@@ -38,21 +39,37 @@ internal sealed class TransactionJournal : IDisposable
                 );
                 CREATE TABLE IF NOT EXISTS participants (
                     tx TEXT NOT NULL REFERENCES transactions(id), resource TEXT NOT NULL, identity TEXT NOT NULL, branch TEXT NOT NULL UNIQUE,
-                    acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)), PRIMARY KEY (tx, resource)
+                    acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0, 1)),
+                    last_resource INTEGER NOT NULL DEFAULT 0 CHECK (last_resource IN (0, 1)), PRIMARY KEY (tx, resource)
                 );
                 COMMIT;
                 """);
-            else Execute("SELECT t.id,t.deadline,t.decision,p.tx,p.resource,p.identity,p.branch,p.acknowledged FROM transactions t, participants p LIMIT 0");
+            else Execute("SELECT t.id,t.deadline,t.decision,p.tx,p.resource,p.identity,p.branch,p.acknowledged,p.last_resource FROM transactions t, participants p LIMIT 0");
         }
         catch { try { db.Dispose(); } finally { ownership.Dispose(); } throw; }
     }
 
-    internal void Begin(Guid id, DateTimeOffset deadline) =>
-        Execute("INSERT INTO transactions(id,deadline) VALUES ($id,$deadline)", ("$id", id.ToString("N")), ("$deadline", deadline.ToUnixTimeMilliseconds()));
+    // Journals written before last resources existed lack the column. A single ALTER is atomic, and the older
+    // columns stay untouched. A file without the table is left to creation or to the validation query.
+    private void UpgradeParticipants()
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT count(*) > 0 AND NOT max(name='last_resource') FROM pragma_table_info('participants')";
+        if (cmd.ExecuteScalar() is 1L)
+            Execute("ALTER TABLE participants ADD COLUMN last_resource INTEGER NOT NULL DEFAULT 0 CHECK (last_resource IN (0, 1))");
+    }
 
-    internal void Enlist(IRecoverableResource resource, BranchId branch) =>
-        Execute("INSERT INTO participants(tx,resource,identity,branch) VALUES ($id,$resource,$identity,$branch)",
-            ("$id", branch.GlobalId.ToString("N")), ("$resource", resource.Key), ("$identity", resource.RecoveryIdentity), ("$branch", branch.Qualifier.ToString("N")));
+    internal void Begin(Guid id, DateTimeOffset deadline)
+    {
+        if (Execute("INSERT INTO transactions(id,deadline) VALUES ($id,$deadline) ON CONFLICT(id) DO NOTHING",
+            ("$id", id.ToString("N")), ("$deadline", deadline.ToUnixTimeMilliseconds())) != 1)
+            throw new InvalidOperationException($"Transaction {id} already exists in this journal.");
+    }
+
+    internal void Enlist(IRecoverableResource resource, BranchId branch, bool lastResource = false) =>
+        Execute("INSERT INTO participants(tx,resource,identity,branch,last_resource) VALUES ($id,$resource,$identity,$branch,$last)",
+            ("$id", branch.GlobalId.ToString("N")), ("$resource", resource.Key), ("$identity", resource.RecoveryIdentity),
+            ("$branch", branch.Qualifier.ToString("N")), ("$last", lastResource));
 
     internal void Decide(Guid id, Decision decision)
     {
@@ -90,7 +107,7 @@ internal sealed class TransactionJournal : IDisposable
         {
             using var cmd = db.CreateCommand();
             cmd.CommandText = """
-                SELECT t.deadline,t.decision,p.resource,p.branch,p.acknowledged,p.identity
+                SELECT t.deadline,t.decision,p.resource,p.branch,p.acknowledged,p.identity,p.last_resource
                 FROM transactions t LEFT JOIN participants p ON p.tx=t.id WHERE t.id=$id ORDER BY p.rowid
                 """;
             cmd.Parameters.AddWithValue("$id", id.ToString("N"));
@@ -102,7 +119,8 @@ internal sealed class TransactionJournal : IDisposable
             do
             {
                 if (!reader.IsDBNull(2))
-                    participants.Add(new(reader.GetString(2), reader.GetString(5), new(id, Guid.Parse(reader.GetString(3))), reader.GetBoolean(4)));
+                    participants.Add(new(reader.GetString(2), reader.GetString(5), new(id, Guid.Parse(reader.GetString(3))), reader.GetBoolean(4))
+                        { LastResource = reader.GetBoolean(6) });
             } while (reader.Read());
             return new(id, deadline, decision, participants);
         }

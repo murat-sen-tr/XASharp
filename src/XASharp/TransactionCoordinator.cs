@@ -24,13 +24,23 @@ public sealed class TransactionCoordinator : IDisposable
 
     public ManagedTransaction Begin(TimeSpan timeout)
     {
-        if (System.Transactions.Transaction.Current is not null)
-            throw new NotSupportedException("Choose a single coordinator. Suppress the ambient TransactionScope before Begin.");
+        RejectAmbientScope();
         return BeginTransaction(timeout, null);
     }
 
     /// <summary>Begins a transaction under the caller's unique ID and isolation level.</summary>
-    public ManagedTransaction Begin(Guid id, TimeSpan timeout, System.Data.IsolationLevel isolation) => throw new NotImplementedException();
+    public ManagedTransaction Begin(Guid id, TimeSpan timeout, System.Data.IsolationLevel isolation)
+    {
+        if (id == Guid.Empty) throw new ArgumentException("Supply a unique transaction ID.", nameof(id));
+        RejectAmbientScope();
+        return BeginTransaction(timeout, isolation, id);
+    }
+
+    private static void RejectAmbientScope()
+    {
+        if (System.Transactions.Transaction.Current is not null)
+            throw new NotSupportedException("Choose a single coordinator. Suppress the ambient TransactionScope before Begin.");
+    }
 
     internal static void ValidateTimeout(TimeSpan timeout)
     {
@@ -38,13 +48,13 @@ public sealed class TransactionCoordinator : IDisposable
             throw new ArgumentOutOfRangeException(nameof(timeout));
     }
 
-    internal ManagedTransaction BeginTransaction(TimeSpan timeout, System.Data.IsolationLevel? isolation)
+    internal ManagedTransaction BeginTransaction(TimeSpan timeout, System.Data.IsolationLevel? isolation, Guid? suppliedId = null)
     {
         ValidateTimeout(timeout);
         lock (registry)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            var id = Guid.NewGuid();
+            var id = suppliedId ?? Guid.NewGuid();
             var deadline = Clock.GetUtcNow() + timeout;
             Journal.Begin(id, deadline);
             active.Add(id);
