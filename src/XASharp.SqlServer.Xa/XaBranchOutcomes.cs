@@ -60,7 +60,7 @@ public static class XaBranchOutcomes
 
     /// <summary>Query the original writable database. A missing registration or live lock yields Unknown.
     /// Connection and configuration failures propagate to the caller and leave the outcome unresolved.</summary>
-    public static XaBranchOutcome Read(string connectionString, XaXid xid)
+    public static XaBranchOutcome Read(string connectionString, XaXid xid, XaOutcomeTables? tables = null)
     {
         ArgumentNullException.ThrowIfNull(xid);
         return Read(connectionString, "r.Xid = @xid", XidParameter(xid));
@@ -68,7 +68,7 @@ public static class XaBranchOutcomes
 
     /// <summary>Look up the ID returned by StartTracked in the same database and retained history.
     /// An absent or ambiguous ID yields Unknown. Use the full XID across database lifetimes.</summary>
-    public static XaBranchOutcome Read(string connectionString, long sqlTransactionId) =>
+    public static XaBranchOutcome Read(string connectionString, long sqlTransactionId, XaOutcomeTables? tables = null) =>
         Read(connectionString, "r.SqlTransactionId = @id", new SqlParameter("@id", SqlDbType.BigInt) { Value = sqlTransactionId });
 
     internal static XaBranchOutcome ConfirmRollback(string connectionString, XaXid xid) =>

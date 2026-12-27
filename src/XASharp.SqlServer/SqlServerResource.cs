@@ -4,7 +4,7 @@ using XASharp.SqlServer.Xa;
 
 namespace XASharp.SqlServer;
 
-public sealed class SqlServerResource(string key, string connectionString) : IIsolatedTransactionResource, ILastResource
+public sealed class SqlServerResource(string key, string connectionString, XaOutcomeTables? tables = null) : IIsolatedTransactionResource, ILastResource
 {
     public string Key { get; } = key;
 

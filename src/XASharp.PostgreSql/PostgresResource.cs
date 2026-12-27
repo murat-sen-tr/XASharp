@@ -10,7 +10,7 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
     public string Key { get; }
     public string RecoveryIdentity { get; }
 
-    public PostgresResource(string key, string connectionString)
+    public PostgresResource(string key, string connectionString, string outcomeTable = "public.xa_branch_outcome")
     {
         Key = key;
         var settings = new NpgsqlConnectionStringBuilder(connectionString) { Enlist = false, Pooling = false, Multiplexing = false };
