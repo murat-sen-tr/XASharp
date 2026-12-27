@@ -29,6 +29,9 @@ public sealed class TransactionCoordinator : IDisposable
         return BeginTransaction(timeout, null);
     }
 
+    /// <summary>Begins a transaction under the caller's unique ID and isolation level.</summary>
+    public ManagedTransaction Begin(Guid id, TimeSpan timeout, System.Data.IsolationLevel isolation) => throw new NotImplementedException();
+
     internal static void ValidateTimeout(TimeSpan timeout)
     {
         if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromMilliseconds(uint.MaxValue - 1))

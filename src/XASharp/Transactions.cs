@@ -48,7 +48,26 @@ public interface IIsolatedTransactionResource : ITransactionResource
     ITransactionBranch Start(BranchId id, TimeSpan remaining, System.Data.IsolationLevel isolation);
 }
 
-public sealed record ParticipantStatus(string Resource, string RecoveryIdentity, BranchId Branch, bool Acknowledged);
+/// <summary>
+/// A resource that can decide a global transaction with one local commit. The caller's open transaction carries a
+/// durable marker for the branch, so the marker and the business rows commit or disappear together.
+/// </summary>
+public interface ILastResource : IRecoverableResource
+{
+    // Write the marker inside the caller's transaction and publish whatever Confirm needs to find it.
+    void Attach(BranchId id, DbConnection connection, DbTransaction transaction);
+    // Return only when the marker is known to be committed. Any exception leaves the outcome to Confirm.
+    void Commit(BranchId id, DbConnection connection, DbTransaction transaction);
+    // Read the outcome over a new connection. Fence a late Attach before returning Rollback.
+    // Throw while the outcome cannot be read, including while the marker is still locked.
+    Decision Confirm(BranchId id);
+}
+
+public sealed record ParticipantStatus(string Resource, string RecoveryIdentity, BranchId Branch, bool Acknowledged)
+{
+    /// <summary>The participant whose own commit decided the transaction. At most one per transaction.</summary>
+    public bool LastResource { get; init; }
+}
 public sealed record TransactionStatus(Guid Id, DateTimeOffset Deadline, Decision? Decision, IReadOnlyList<ParticipantStatus> Participants)
 {
     public bool Complete => Decision.HasValue && Participants.All(p => p.Acknowledged);
