@@ -37,6 +37,7 @@ EF Core can accept the borrowed connection via `UseSqlServer(lease.Connection)`.
 | Participant roster exists, decision absent | The new exclusive owner records rollback and contacts every outstanding participant. This also covers a crash after the last prepare vote. |
 | Commit recorded, some or all acknowledgements absent | Deliver commit for the exact outstanding branch IDs. An adapter reconciles a missing branch using its durable outcome records. |
 | Rollback recorded, acknowledgements absent | Deliver rollback, reconcile missing branches and retain any inconclusive result for retry. |
+| A [last resource](#let-an-open-local-transaction-decide) is enlisted, decision absent | Read its marker first. A committed marker means commit, a missing one is fenced and means rollback. While it is locked or unreachable, the decision stays open and the error is reported. |
 | Decision recorded and all participants acknowledged | The journal reports complete. A subsequent scan skips the transaction. |
 
 Enlistment is journaled before starting each branch. Commit is recorded only after all participants vote prepared or read-only. A read-only vote releases that participant from phase two. SQL Server and PostgreSQL tracking both write a marker, so the supplied adapters normally have work to prepare. Once a decision is durable, every retry uses it. Participants can make committed changes visible at different times while phase two is being delivered.
@@ -51,9 +52,36 @@ PostgreSQL inserts its commit marker inside the branch. For a missing GID on rol
 
 The deadline controls the decision up to the end of prepare. An idle transaction rolls back on expiry. A borrowed connection is allowed to finish its command and return its lease before rollback. Set database command timeouts separately. A durable commit survives expiration and is retried until confirmed.
 
+## Let an open local transaction decide
+
+Most units of work touch one database. Start with an ordinary local transaction and involve the coordinator only when a second database joins. The first transaction then becomes the **last resource**: every other participant prepares, and its single commit decides the outcome for all of them.
+
+```csharp
+await using var orders = new SqlConnection(sqlConnectionString);
+await orders.OpenAsync();
+var local = (SqlTransaction)await orders.BeginTransactionAsync();
+await WriteOrderAsync(orders, local);
+
+// Only now does the operation need the ledger database as well.
+using var tx = coordinator.Begin(operationId, TimeSpan.FromSeconds(30), IsolationLevel.ReadCommitted);
+tx.EnlistLast("orders", orders, local);
+using (var ledger = tx.Rent("ledger"))
+    await WriteLedgerAsync(ledger.Connection);
+tx.Commit();
+```
+
+`Begin(id, timeout, isolation)` takes a unique ID chosen by the caller and applies the isolation level to every branch the coordinator starts. A repeated ID is refused. `EnlistLast` journals the participant and writes the outcome marker inside the caller's transaction. From then on the coordinator owns the connection and the transaction. Use the connection through `Rent`, and never commit or roll it back directly. One transaction accepts one last resource. `SqlServerResource` and `PostgresResource` support both roles.
+
+`Commit()` runs in this order: prepare every branch, check that the local transaction is alive and still carries its marker, commit it, journal the decision, deliver phase two. The commit of the last resource is the decision. If its reply is lost, the coordinator closes that session and reads the marker over a new one. If the marker cannot be read, `Commit()` throws `RecoveryRequiredException` without recording a decision, and `RecoverPending()` keeps asking.
+
+- The connection must use the same server and database as the registered resource. The adapters check the database name.
+- The last resource needs the same outcome tables and permissions as a branch. It does not use a prepared transaction or XA.
+- PostgreSQL acknowledges `COMMIT` of a failed transaction without an error, which is why the marker is checked first. The adapter also turns `synchronous_commit=off` on again for that commit. SQL Server databases with `DELAYED_DURABILITY = FORCED` are refused. Both settings could lose a decision that the other participants already followed.
+- Do not run the local SQL Server transaction under `SNAPSHOT` isolation. It cannot see the registration that is published after its snapshot, so the commit is refused and rolled back.
+
 ## Storage and ownership limits
 
-One process owns one journal at a time. It holds the adjacent `.owner` file open exclusively and uses SQLite exclusive locking, a rollback journal, `synchronous=EXTRA` and full filesystem synchronization where available. Leave the ownership file and SQLite sidecars in place. Use the same canonical path and storage after restart. Preserve the participants and journal as a consistent recovery set. A lost disk, stale journal restore, participant replacement behind an unchanged endpoint, concurrent access via different filesystem aliases and failover across machines are outside the verified protocol. The prototype retains completed records. [SQLite synchronization modes](https://www.sqlite.org/pragma.html#pragma_synchronous).
+One process owns one journal at a time. It holds the adjacent `.owner` file open exclusively and uses SQLite exclusive locking, a rollback journal, `synchronous=EXTRA` and full filesystem synchronization where available. Leave the ownership file and SQLite sidecars in place. Use the same canonical path and storage after restart. Preserve the participants and journal as a consistent recovery set. A lost disk, stale journal restore, participant replacement behind an unchanged endpoint, concurrent access via different filesystem aliases and failover across machines are outside the verified protocol. The prototype retains completed records. Opening a journal from 0.1.0-preview.3 or earlier adds one column in place. Do not return to an earlier version while work is pending: it does not know last resources and would presume rollback. [SQLite synchronization modes](https://www.sqlite.org/pragma.html#pragma_synchronous).
 
 ## System.Transactions evaluation
 

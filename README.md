@@ -9,7 +9,7 @@ Coordinate SQL Server and PostgreSQL writes on Linux from one .NET `TransactionS
 Install **XASharp** in each .NET 10 application or service that participates. The package includes the coordinator, SQL Server XA, PostgreSQL, `TransactionScope` and HTTP support.
 
 ```sh
-dotnet add package XASharp --version 0.1.0-preview.3
+dotnet add package XASharp --version 0.1.0-preview.4
 ```
 
 For an upgrade from preview.1, replace any individual `XASharp.*` package references with this one. From preview.2, note that NuGet now installs SqlClient 6.1.6 by default; reference SqlClient 8.0.0 directly to keep it. Your existing `using` directives still work. Framework-dependent deployments need the ASP.NET Core 10 runtime. [Database setup and first transaction](docs/getting-started.md) · [NuGet package](https://www.nuget.org/packages/XASharp)
@@ -57,6 +57,7 @@ To inspect a crash yourself, follow the [two-process recovery walkthrough](docs/
 | Execute commands on one XA-enlisted SQL Server connection | Use `XaResource.Start`, finish the commands, then end and resolve the exact XID. [Runnable branch example](samples/XASharp.Samples.BasicXaTransaction/Program.cs) · [Branch lifecycle](docs/architecture.md) |
 | Coordinate SQL Server and PostgreSQL in one process | Configure a `TransactionScopeAdapter` for standard scopes, or use `TransactionCoordinator.Begin` for explicit ownership. [Coordinator APIs and examples](docs/transaction-coordinator.md) |
 | Include a PostgreSQL write owned by another service | Register an enlisted `HttpClient` on the caller and a participant data source in the receiving service. [HTTP integration and sample](docs/http-participants.md) |
+| Keep a local transaction and add a second database only when needed | Enlist it as the last resource with `EnlistLast`. Its own commit decides for every participant. [Last resource](docs/transaction-coordinator.md#let-an-open-local-transaction-decide) |
 | Find out what happened after a lost reply | Query the coordinator by global ID. For a directly managed SQL Server branch, retain the XID and opt into `StartTracked`. [Recovery walkthrough](docs/recovery-walkthrough.md) · [SQL Server outcome evidence](docs/recovery-protocol.md) |
 
 ### What application code looks like

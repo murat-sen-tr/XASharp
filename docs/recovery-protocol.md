@@ -43,6 +43,20 @@ Keep both records protected from edits. Retain every registration and its marker
 
 SQL Server exposes the current session's numeric ID and the DTC UOW for an active distributed transaction. A finished transaction can disappear from the active DMV after either outcome. The Change Tracking commit view covers tracked-table changes and has a retention window. Microsoft also documents application transaction tracking for commit verification in EF Core. [CURRENT_TRANSACTION_ID](https://learn.microsoft.com/en-us/sql/t-sql/functions/current-transaction-id-transact-sql), [active transactions](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-tran-active-transactions-transact-sql), [Change Tracking commit table](https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/change-tracking-sys-dm-tran-commit-table) and [EF Core transaction commit verification](https://learn.microsoft.com/en-us/ef/core/miscellaneous/connection-resiliency#transaction-commit-failure-and-the-idempotency-issue).
 
+## Outcome of a last resource
+
+A last resource has no prepared branch to look up. Its evidence is the marker that committed with the caller's own transaction.
+
+| What stopped | What the next owner finds | Result |
+| --- | --- | --- |
+| Before or during prepare | No decision, no marker | Reserve the rollback, roll back every branch |
+| After the last prepare, before the local commit | No decision, no marker | Reserve the rollback, roll back every branch |
+| After the local commit, before the decision was journaled | No decision, **a committed marker** | Record commit and deliver it |
+| While the server still runs the local commit | The marker is locked | No decision. Ask again |
+| After the decision was journaled | Decision present | Finish delivery. The last resource is not contacted again on commit |
+
+Recovery compares the journaled identity before it asks, so a different server, database or table name cannot answer for the original one. The reservation is the same row that fences a late start of an ordinary branch.
+
 ## Repeating the SQL Server restart probe
 
 Choose a new GUID and use it as the marker for both commands. The first process writes the marker, prepares the branch and exits. Restart only the dedicated test instance, preserving its database and DTC state. Wait for login readiness, then run the second command. Its recovery scan must contain the exact XID before it commits. Verify one matching row from a new connection.

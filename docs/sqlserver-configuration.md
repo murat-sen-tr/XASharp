@@ -38,6 +38,34 @@ Set `SQLCLIENT_XA_TEST_CONNECTION` through your local secret environment with an
 
 For a new tracked participant, install [branch-outcomes.sql](../sql/branch-outcomes.sql) in the business database. If the two outcome tables already exist with a nonnullable registration ID, quiesce XA writers and apply [upgrade-branch-registration.sql](../sql/upgrade-branch-registration.sql) before deploying the updated coordinator. The upgrade makes only the registration ID nullable and rebuilds its lookup index in one transaction. The existing registrations, commit markers and permissions are retained. The application needs SELECT and INSERT on both tables.
 
+### Other table names
+
+The scripts create `dbo.XaBranchRegistration` and `dbo.XaBranchCommit`, or `public.xa_branch_outcome` on PostgreSQL. To follow another naming standard, create the schema and set the names in the session that runs the unchanged script. Use `schema.table` with ASCII letters, digits and underscores.
+
+```sql
+-- SQL Server, before branch-outcomes.sql in the same session
+EXEC sp_set_session_context N'xasharp.registration_table', N'ops.XaBranchRegistration';
+EXEC sp_set_session_context N'xasharp.commit_table', N'ops.XaBranchCommit';
+```
+
+```sql
+-- PostgreSQL, before the postgres-*.sql scripts in the same session. Names keep their case.
+SET xasharp.outcome_table = 'ops.xa_branch_outcome';
+SET xasharp.request_table = 'ops.xa_http_request';
+SET xasharp.reply_table = 'ops.xa_http_reply';
+```
+
+Pass the same names when the application starts.
+
+```csharp
+new SqlServerResource("orders", sqlConnectionString, new XaOutcomeTables("ops.XaBranchRegistration", "ops.XaBranchCommit"));
+new PostgresResource("ledger", pgConnectionString, "ops.xa_branch_outcome");
+new PostgresHttpParticipant(identity, pgConnectionString, token,
+    new PostgresHttpTables("ops.xa_branch_outcome", "ops.xa_http_request", "ops.xa_http_reply"));
+```
+
+A name other than the default becomes part of the resource's recovery identity. Finish all pending work before changing it.
+
 ```sh
 dotnet test tests/XASharp.IntegrationTests -c Release
 dotnet run --project samples/XASharp.Samples.BasicXaTransaction -c Release
@@ -82,6 +110,7 @@ The XA-specific cases give the ambient scope and the XA owner opposite decisions
 - For two SQL Server instances, set `SQLCLIENT_XA_SECOND_TESTS=1` and `SQLCLIENT_XA_SECOND_CONNECTION`. Provision the same dedicated database, table and permissions on the second instance. The test checks the server names and independently recovers each branch of the same global ID.
 - The tracked-outcome and rollback reconciliation cases use the outcome tables above. They retain their evidence rows for inspection and run with read-committed snapshot enabled.
 - For acknowledgement loss, set `SQLCLIENT_XA_FAULT_TESTS=1`. Use an explicit `tcp:host,port` or `host,port` in the primary SQL connection string. The test opens a loopback listener for one control session and drops the first server reply after arming. It preserves the TLS byte stream during login and setup.
+- For the custom table names, install the outcome scripts a second time in the same databases as `XaCustom.Registration` and `XaCustom.BranchMarker` on SQL Server and `XaCustom.Branch_Outcome` on PostgreSQL, grant the same permissions and set `SQLCLIENT_XA_CUSTOM_TABLE_TESTS=1`. The HTTP fixture accepts `--custom-tables`.
 - For a server restart, set `SQLCLIENT_XA_RESTART_CONTAINER` to the disposable SQL Server container on the local Docker engine. This case **restarts the named container**. Run it from a client with Docker CLI access. It checks that the container hostname matches the SQL machine name, waits for login readiness and verifies that tempdb was recreated before resolving the branch. Run it separately from other processes that use the test database.
 
 ```sh

@@ -11,7 +11,7 @@ Koordinatör .NET uygulamasının içinde çalışır. Bu sayede Linux uygulama 
 İşleme katılan her .NET 10 uygulamasına veya servisine **XASharp** paketini ekleyin. Koordinatör, SQL Server XA, PostgreSQL, `TransactionScope` ve HTTP desteği bu tek paketle gelir.
 
 ```sh
-dotnet add package XASharp --version 0.1.0-preview.3
+dotnet add package XASharp --version 0.1.0-preview.4
 ```
 
 Önceki `0.1.0-preview.1` sürümünden geçiyorsanız ayrı `XASharp.*` paket referanslarını kaldırıp projede yalnızca `XASharp` referansını bırakın. Mevcut `using` bildirimleri çalışmaya devam eder. `0.1.0-preview.2` sürümünden geçerken NuGet'in artık varsayılan olarak SqlClient 6.1.6 kurduğunu unutmayın; 8.0.0'da kalmak için SqlClient 8.0.0'ı doğrudan referans alın. Uygulamayı framework-dependent olarak dağıtıyorsanız sunucuda ASP.NET Core 10 çalışma zamanı gerekir. [Veritabanı kurulumu ve ilk işlem](docs/getting-started.md) · [NuGet paketi](https://www.nuget.org/packages/XASharp)
@@ -23,7 +23,7 @@ dotnet add package XASharp --version 0.1.0-preview.3
 3. Uygulama bağlantıları kapatıp `Complete()` çağırır. Kök kapsam kapanırken koordinatör SQL Server ve B’den hazırlama oyu alır. B, o ana kadarki işlemleri PostgreSQL’de hazırlar. İş isteğine gelen başarılı HTTP yanıtı yalnızca o isteğin alındığını ve işlendiğini bildirir.
 4. Gerekli oyları alan koordinatör commit kararını SQLite günlüğüne kalıcı olarak yazar. Ardından kararı katılımcılara iletir. Bir yanıt kaybolursa aynı işlem ve dal kimlikleriyle eksik teslimatı tekrarlar. Kesinti karar yazılmadan önce olmuşsa kurtarma rollback kararı verir.
 
-İki veritabanına aynı süreç erişiyorsa her biri için `TransactionScopeAdapter.CreateDataSource` ile bir veri kaynağı oluşturmak yeterlidir. Her bağlantı kapsam içindeki `Open()` veya `OpenAsync()` çağrısında katılır. HTTP kullanılan modelde .NET kapsamının sahibi A’dır. B, gelen dalı yalnızca ilgili istek içinde kullanır. [Koordinatör örneği](docs/transaction-coordinator.md) · [İki servisin çalışan örneği](samples/XASharp.Samples.HttpOrderServices/Program.cs)
+İki veritabanına aynı süreç erişiyorsa her biri için `TransactionScopeAdapter.CreateDataSource` ile bir veri kaynağı oluşturmak yeterlidir. Her bağlantı kapsam içindeki `Open()` veya `OpenAsync()` çağrısında katılır. HTTP kullanılan modelde .NET kapsamının sahibi A’dır. B, gelen dalı yalnızca ilgili istek içinde kullanır. İş yerel bir işlemle başlayıp ikinci veritabanı sonradan gerekirse açık işlem `EnlistLast` ile son kaynak olarak katılır; öteki dallar hazırlanır, karar onun commit’iyle verilir. [Son kaynak](docs/transaction-coordinator.md#let-an-open-local-transaction-decide) · [Koordinatör örneği](docs/transaction-coordinator.md) · [İki servisin çalışan örneği](samples/XASharp.Samples.HttpOrderServices/Program.cs)
 
 ## Kaynak koddan çalıştırma
 
