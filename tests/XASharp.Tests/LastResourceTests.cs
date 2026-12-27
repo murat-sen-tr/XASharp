@@ -379,19 +379,21 @@ public sealed class LastResourceTests : IDisposable
     private sealed class FakeLastResource(string key) : ILastResource
     {
         private readonly HashSet<BranchId> committed = [];
-        private SqliteConnection? local;
+        private DbTransaction? transaction;
         public string Key { get; } = key;
         public string RecoveryIdentity { get; init; } = key;
         public List<string> Log { get; init; } = [];
-        public bool RejectAttach, LoseCommitReply, CommitReachesServer, Unreadable, LocalRolledBack;
+        public bool RejectAttach, LoseCommitReply, CommitReachesServer, Unreadable;
+        // A finished SqliteTransaction gives up its connection.
+        public bool LocalRolledBack => Commits == 0 && transaction is { Connection: null };
         public Action? OnCommit, OnConfirm;
         public int Commits, Confirms;
 
         public DbConnection Enlist(ManagedTransaction tx)
         {
-            local = Open();
-            SQLitePCL.raw.sqlite3_rollback_hook(local.Handle, _ => LocalRolledBack = true, null);
-            tx.EnlistLast(Key, local, local.BeginTransaction());
+            var local = Open();
+            transaction = local.BeginTransaction();
+            tx.EnlistLast(Key, local, transaction);
             return local;
         }
 
