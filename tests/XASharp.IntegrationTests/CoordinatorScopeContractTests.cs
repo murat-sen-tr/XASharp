@@ -13,7 +13,8 @@ namespace XASharp.IntegrationTests;
 public sealed class CoordinatorScopeContractTests : IDisposable
 {
     private const string Insert = "INSERT dbo.SqlClientXaProbe (Id) VALUES (@id)";
-    private const string Count = "SELECT COUNT(*) FROM dbo.SqlClientXaProbe WHERE Id = @id";
+    // Phase two can be acknowledged before the row version is visible. A locking read waits for the branch to finish.
+    private const string Count = "SELECT COUNT(*) FROM dbo.SqlClientXaProbe WITH (READCOMMITTEDLOCK) WHERE Id = @id";
     private const string SessionLevel = "SELECT transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID";
     private static readonly TimeSpan Timeout = TimeSpan.FromMinutes(1);
 
