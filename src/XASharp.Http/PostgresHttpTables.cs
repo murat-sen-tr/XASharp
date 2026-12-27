@@ -1,9 +1,10 @@
+using System.Text.RegularExpressions;
 using XASharp.PostgreSql;
 
 namespace XASharp.Http;
 
 /// <summary>Names of the participant's tables as schema.table. Keep them unchanged while any branch is pending.</summary>
-public sealed class PostgresHttpTables
+public sealed partial class PostgresHttpTables
 {
     internal static readonly PostgresHttpTables Default = new();
     internal string QuotedOutcome { get; }
@@ -26,6 +27,13 @@ public sealed class PostgresHttpTables
 
     /// <summary>The identity that callers of a participant with these tables must configure. Default names leave it unchanged.
     /// Both sides refuse to work together after a rename, because the new tables hold no trace of earlier branches.</summary>
-    public string Identify(string participant) =>
-        (Outcome, Request, Reply) == (Default.Outcome, Default.Request, Default.Reply) ? participant : $"{participant};{Outcome},{Request},{Reply}";
+    public string Identify(string participant)
+    {
+        if (Expanded().IsMatch(participant))
+            throw new ArgumentException("Supply the participant's own name, not the result of Identify.", nameof(participant));
+        return (Outcome, Request, Reply) == (Default.Outcome, Default.Request, Default.Reply) ? participant : $"{participant};{Outcome},{Request},{Reply}";
+    }
+
+    [GeneratedRegex(@";\w+\.\w+,\w+\.\w+,\w+\.\w+\z")]
+    private static partial Regex Expanded();
 }

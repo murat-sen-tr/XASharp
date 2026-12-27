@@ -26,10 +26,10 @@ var checkpoint = args.Length == 4 ? args[3] : null;
 if (checkpoint is not (null or "before-sql-start" or "hold-sql-registration" or "before-prepare" or "sql-prepared" or "all-prepared" or "hold-prepared" or "commit-decided" or "sql-delivered" or "pg-delivered"))
     throw new ArgumentException("Unknown crash checkpoint.");
 
-ITransactionResource[] resources = [
-    new CrashProbe(new SqlServerResource("sql", sql!), checkpoint),
-    new CrashProbe(new PostgresResource("pg", pg!), checkpoint)
-];
+var (sqlServer, postgres) = (new SqlServerResource("sql", sql!), new PostgresResource("pg", pg!));
+// Recovery needs the adapters themselves: a last resource is asked for its outcome, which the probe does not offer.
+IRecoverableResource[] resources = args[0] == "recover"
+    ? [sqlServer, postgres] : [new CrashProbe(sqlServer, checkpoint), new CrashProbe(postgres, checkpoint)];
 using var coordinator = new TransactionCoordinator(args[1], resources, createJournalIfMissing: args[0] == "write");
 if (args[0] == "recover")
 {
