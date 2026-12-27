@@ -209,7 +209,8 @@ public sealed class LastResourceTests : IDisposable
         tx.EnlistLast("last", db, local);
         last.OnConfirm = () => local.Calls.Add("confirm");
         Assert.Throws<InvalidOperationException>(tx.Commit);
-        Assert.Equal(["dispose", "confirm"], local.Calls);
+        // Delivering the rollback confirms it once more. The local transaction is not touched again.
+        Assert.Equal(["dispose", "confirm", "confirm"], local.Calls);
     }
 
     [Fact]

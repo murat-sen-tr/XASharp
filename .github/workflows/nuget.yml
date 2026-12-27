@@ -91,6 +91,7 @@ jobs:
           python3 tests/XASharp.IntegrationTests/fixtures/run_nested_scopes.py
           python3 tests/XASharp.IntegrationTests/fixtures/run_nested_scopes.py --http-services
           python3 tests/XASharp.IntegrationTests/fixtures/run_nested_scopes.py --http-services --custom-tables
+          python3 tests/XASharp.IntegrationTests/fixtures/run_nested_scopes.py --last-resource
       - name: Archive verified package
         id: archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

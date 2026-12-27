@@ -5,6 +5,8 @@ SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 
 DECLARE @registration nvarchar(300) = ISNULL(CONVERT(nvarchar(300), SESSION_CONTEXT(N'xasharp.registration_table')), N'dbo.XaBranchRegistration');
+IF PARSENAME(@registration, 3) IS NOT NULL
+    THROW 51005, 'Name the XASharp registration table as schema.table.', 1;
 SET @registration = QUOTENAME(PARSENAME(@registration, 2)) + N'.' + QUOTENAME(PARSENAME(@registration, 1));
 DECLARE @nullable int = COLUMNPROPERTY(OBJECT_ID(@registration), N'SqlTransactionId', 'AllowsNull');
 IF @nullable IS NULL

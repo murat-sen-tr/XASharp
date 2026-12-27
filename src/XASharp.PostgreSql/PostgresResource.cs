@@ -12,7 +12,9 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
     public string Key { get; }
     public string RecoveryIdentity { get; }
 
-    public PostgresResource(string key, string connectionString, string outcomeTable = DefaultOutcomeTable)
+    public PostgresResource(string key, string connectionString) : this(key, connectionString, DefaultOutcomeTable) { }
+
+    public PostgresResource(string key, string connectionString, string outcomeTable)
     {
         this.outcomeTable = TableName.Quote(outcomeTable, '"', '"');
         Key = key;
@@ -118,7 +120,8 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
         try
         {
             connection.Open();
-            Execute(connection, "SET lock_timeout = '2s'");
+            // A rollback reservation must survive a server crash before anyone acts on it.
+            Execute(connection, "SELECT set_config('lock_timeout', '2s', false), CASE current_setting('synchronous_commit') WHEN 'off' THEN set_config('synchronous_commit', 'on', false) END");
             return connection;
         }
         catch { connection.Dispose(); throw; }

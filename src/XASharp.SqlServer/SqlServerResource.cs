@@ -4,8 +4,10 @@ using XASharp.SqlServer.Xa;
 
 namespace XASharp.SqlServer;
 
-public sealed class SqlServerResource(string key, string connectionString, XaOutcomeTables? tables = null) : IIsolatedTransactionResource, ILastResource
+public sealed class SqlServerResource(string key, string connectionString, XaOutcomeTables? tables) : IIsolatedTransactionResource, ILastResource
 {
+    public SqlServerResource(string key, string connectionString) : this(key, connectionString, null) { }
+
     public string Key { get; } = key;
 
     public string RecoveryIdentity { get; } = Identity(connectionString, tables);

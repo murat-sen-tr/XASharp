@@ -26,7 +26,9 @@ public sealed partial class PostgresHttpParticipant
     internal ImportedBranchDataSource Imported { get; } = new();
     public DbDataSource DataSource => Imported;
 
-    public PostgresHttpParticipant(string identity, string connectionString, string token, PostgresHttpTables? tables = null)
+    public PostgresHttpParticipant(string identity, string connectionString, string token) : this(identity, connectionString, token, null) { }
+
+    public PostgresHttpParticipant(string identity, string connectionString, string token, PostgresHttpTables? tables)
     {
         this.tables = tables ??= new();
         ArgumentException.ThrowIfNullOrWhiteSpace(identity);

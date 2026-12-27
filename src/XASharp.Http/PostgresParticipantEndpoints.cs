@@ -10,10 +10,14 @@ namespace XASharp.Http;
 public static class PostgresParticipantEndpoints
 {
     public static void MapPostgresParticipant<T>(this IEndpointRouteBuilder routes, string prefix, string identity,
-        string connectionString, string token, Func<DbConnection, T, CancellationToken, Task> write)
+        string connectionString, string token, Func<DbConnection, T, CancellationToken, Task> write) =>
+        routes.MapPostgresParticipant(prefix, identity, connectionString, token, null, write);
+
+    public static void MapPostgresParticipant<T>(this IEndpointRouteBuilder routes, string prefix, string identity,
+        string connectionString, string token, PostgresHttpTables? tables, Func<DbConnection, T, CancellationToken, Task> write)
     {
         ArgumentNullException.ThrowIfNull(write);
-        var participant = new PostgresHttpParticipant(identity, connectionString, token);
+        var participant = new PostgresHttpParticipant(identity, connectionString, token, tables);
         var group = MapDecisions(routes, prefix, participant);
         group.MapPost("/prepare", async (Guid global, Guid branch, PrepareRequest<T> request, CancellationToken ct) =>
         {

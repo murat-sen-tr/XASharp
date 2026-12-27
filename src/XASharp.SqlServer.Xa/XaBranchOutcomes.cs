@@ -11,12 +11,19 @@ public static class XaBranchOutcomes
     // Same evidence for a caller's local transaction. A separate session still publishes the registration.
     internal static void RegisterLocal(SqlConnection data, SqlTransaction transaction, string connectionString, XaXid xid, XaOutcomeTables? tables)
     {
-        using var durability = data.CreateCommand();
-        durability.Transaction = transaction;
-        durability.CommandText = "SELECT delayed_durability FROM sys.databases WHERE database_id = DB_ID()";
-        if (Convert.ToInt32(durability.ExecuteScalar()) == 2)
-            throw new NotSupportedException("DELAYED_DURABILITY = FORCED can lose an acknowledged commit after other participants commit.");
-        Register(data, new SqlConnectionStringBuilder(connectionString) { Enlist = false }.ConnectionString, xid, tables, transaction);
+        using var check = data.CreateCommand();
+        check.Transaction = transaction;
+        // The provider's commit ends only one level. A deeper one would keep the marker uncommitted.
+        check.CommandText = """
+            SELECT CASE WHEN @@TRANCOUNT <> 1 OR XACT_STATE() <> 1 THEN -1 ELSE delayed_durability END
+                FROM sys.databases WHERE database_id = DB_ID()
+            """;
+        switch (Convert.ToInt32(check.ExecuteScalar()))
+        {
+            case -1: throw new InvalidOperationException("The last resource needs exactly one open, committable local transaction.");
+            case 2: throw new NotSupportedException("DELAYED_DURABILITY = FORCED can lose an acknowledged commit after other participants commit.");
+        }
+        Register(data, XaResource.IsolatedConnectionString(connectionString), xid, tables, transaction);
     }
 
     // The marker must belong to the transaction that is about to commit, and its registration must be the published one.
@@ -28,11 +35,11 @@ public static class XaBranchOutcomes
         check.CommandText = $"""
             SELECT COUNT(*) FROM {tables.QuotedCommit} AS c JOIN {tables.QuotedRegistration} AS r
                 ON r.Xid = c.Xid AND r.SqlTransactionId = c.SqlTransactionId
-                WHERE c.Xid = @xid AND c.SqlTransactionId = CURRENT_TRANSACTION_ID();
+                WHERE c.Xid = @xid AND c.SqlTransactionId = CURRENT_TRANSACTION_ID() AND @@TRANCOUNT = 1 AND XACT_STATE() = 1;
             """;
         check.Parameters.Add(XidParameter(xid));
         if ((int)check.ExecuteScalar()! != 1)
-            throw new InvalidOperationException($"The local transaction no longer carries the marker for SQL Server branch {xid}.");
+            throw new InvalidOperationException($"The open local transaction cannot commit the marker for SQL Server branch {xid}. It was replaced, nested or doomed.");
     }
 
     internal static long Register(SqlConnection data, string connectionString, XaXid xid, XaOutcomeTables? tables, SqlTransaction? transaction = null)
@@ -62,7 +69,10 @@ public static class XaBranchOutcomes
 
     /// <summary>Query the original writable database. A missing registration or live lock yields Unknown.
     /// Connection and configuration failures propagate to the caller and leave the outcome unresolved.</summary>
-    public static XaBranchOutcome Read(string connectionString, XaXid xid, XaOutcomeTables? tables = null)
+    public static XaBranchOutcome Read(string connectionString, XaXid xid) => Read(connectionString, xid, null);
+
+    /// <inheritdoc cref="Read(string, XaXid)"/>
+    public static XaBranchOutcome Read(string connectionString, XaXid xid, XaOutcomeTables? tables)
     {
         ArgumentNullException.ThrowIfNull(xid);
         return Read(connectionString, "r.Xid = @xid", XidParameter(xid), tables);
@@ -70,7 +80,10 @@ public static class XaBranchOutcomes
 
     /// <summary>Look up the ID returned by StartTracked in the same database and retained history.
     /// An absent or ambiguous ID yields Unknown. Use the full XID across database lifetimes.</summary>
-    public static XaBranchOutcome Read(string connectionString, long sqlTransactionId, XaOutcomeTables? tables = null) =>
+    public static XaBranchOutcome Read(string connectionString, long sqlTransactionId) => Read(connectionString, sqlTransactionId, null);
+
+    /// <inheritdoc cref="Read(string, long)"/>
+    public static XaBranchOutcome Read(string connectionString, long sqlTransactionId, XaOutcomeTables? tables) =>
         Read(connectionString, "r.SqlTransactionId = @id", new SqlParameter("@id", SqlDbType.BigInt) { Value = sqlTransactionId }, tables);
 
     internal static XaBranchOutcome ConfirmRollback(string connectionString, XaXid xid, XaOutcomeTables? tables = null) =>

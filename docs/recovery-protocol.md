@@ -55,7 +55,7 @@ A last resource has no prepared branch to look up. Its evidence is the marker th
 | While the server still runs the local commit | The marker is locked | No decision. Ask again |
 | After the decision was journaled | Decision present | Finish delivery. The last resource is not contacted again on commit |
 
-Recovery compares the journaled identity before it asks, so a different server, database or table name cannot answer for the original one. The reservation is the same row that fences a late start of an ordinary branch.
+Recovery compares the journaled identity before it asks, so a different server, database or table name cannot answer for the original one. This check guards each participant on its own. If only a prepared branch is configured differently, the last resource still decides, and the decision waits in the journal until that branch is configured as before. The reservation is the same row that fences a late start of an ordinary branch.
 
 ## Repeating the SQL Server restart probe
 

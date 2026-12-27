@@ -70,13 +70,14 @@ using (var ledger = tx.Rent("ledger"))
 tx.Commit();
 ```
 
-`Begin(id, timeout, isolation)` takes a unique ID chosen by the caller and applies the isolation level to every branch the coordinator starts. A repeated ID is refused. `EnlistLast` journals the participant and writes the outcome marker inside the caller's transaction. From then on the coordinator owns the connection and the transaction. Use the connection through `Rent`, and never commit or roll it back directly. One transaction accepts one last resource. `SqlServerResource` and `PostgresResource` support both roles.
+`Begin(id, timeout, isolation)` takes a unique ID chosen by the caller and applies the isolation level to every branch the coordinator starts. A repeated ID is refused. `EnlistLast` journals the participant and writes the outcome marker inside the caller's transaction. From then on the coordinator owns the connection and the transaction, even if writing the marker failed. Use the connection through `Rent`, and never commit or roll it back directly. A call that is refused before anything is journaled, for example because the transaction is already finished or the resource is unknown, leaves the connection with you. One transaction accepts one last resource. `SqlServerResource` and `PostgresResource` support both roles.
 
 `Commit()` runs in this order: prepare every branch, check that the local transaction is alive and still carries its marker, commit it, journal the decision, deliver phase two. The commit of the last resource is the decision. If its reply is lost, the coordinator closes that session and reads the marker over a new one. If the marker cannot be read, `Commit()` throws `RecoveryRequiredException` without recording a decision, and `RecoverPending()` keeps asking.
 
 - The connection must use the same server and database as the registered resource. The adapters check the database name.
 - The last resource needs the same outcome tables and permissions as a branch. It does not use a prepared transaction or XA.
 - PostgreSQL acknowledges `COMMIT` of a failed transaction without an error, which is why the marker is checked first. The adapter also turns `synchronous_commit=off` on again for that commit. SQL Server databases with `DELAYED_DURABILITY = FORCED` are refused. Both settings could lose a decision that the other participants already followed.
+- The local transaction must be the only level. A `BEGIN TRANSACTION` sent as SQL on the same SQL Server session leaves a second level open, so enlistment or the commit is refused and everything rolls back.
 - Do not run the local SQL Server transaction under `SNAPSHOT` isolation. It cannot see the registration that is published after its snapshot, so the commit is refused and rolled back.
 
 ## Storage and ownership limits

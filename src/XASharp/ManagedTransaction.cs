@@ -20,15 +20,22 @@ public sealed class ManagedTransaction : IDisposable
     // The caller's local transaction. It never prepares: its commit decides the global transaction.
     private sealed class LastBranch(ILastResource resource, BranchId id, DbConnection connection, DbTransaction local) : ITransactionBranch
     {
+        private bool disposed;
         public BranchId Id => id;
         public DbConnection Connection => connection;
         public void Attach() => resource.Attach(id, connection, local);
         public void Commit() => resource.Commit(id, connection, local);
         public Decision Confirm() => resource.Confirm(id);
         public PrepareVote Prepare() => throw new InvalidOperationException("A last resource does not vote.");
-        public void EndForRollback() => local.Rollback();
+        public void EndForRollback()
+        {
+            if (!disposed) local.Rollback();
+        }
         public void Dispose()
         {
+            // A second disposal could reach the provider's session after its pool has handed it to someone else.
+            if (disposed) return;
+            disposed = true;
             try { local.Dispose(); }
             finally { connection.Dispose(); }
         }
@@ -112,14 +119,16 @@ public sealed class ManagedTransaction : IDisposable
 
     /// <summary>
     /// Enlists the caller's open connection and local transaction as the resource whose commit decides this transaction.
-    /// An invalid argument leaves the connection with the caller. After that, ownership passes to this transaction even
-    /// when enlistment fails: use the connection through <see cref="Rent"/>, and do not commit or roll back directly.
+    /// A call refused before anything is journaled (invalid arguments, an unknown or already enlisted resource, a
+    /// transaction that is finished, expired or rollback-only) leaves the connection with the caller. After that,
+    /// ownership passes to this transaction even when enlistment fails: use the connection through <see cref="Rent"/>,
+    /// and do not commit or roll back directly.
     /// </summary>
     public void EnlistLast(string resourceKey, DbConnection connection, DbTransaction transaction)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(transaction);
-        if (transaction.Connection != connection || connection.State != ConnectionState.Open)
+        if (!IsActive(transaction, connection))
             throw new ArgumentException("Supply an open connection with its own active local transaction.", nameof(transaction));
         lock (gate)
         {
@@ -145,6 +154,17 @@ public sealed class ManagedTransaction : IDisposable
             }
             catch (Exception ex) { rollbackReason ??= ex; throw; }
         }
+    }
+
+    private static bool IsActive(DbTransaction transaction, DbConnection connection)
+    {
+        try
+        {
+            // Npgsql keeps Connection after completion. Both providers refuse IsolationLevel on a finished transaction.
+            _ = transaction.IsolationLevel;
+            return transaction.Connection == connection && connection.State == ConnectionState.Open;
+        }
+        catch (InvalidOperationException) { return false; }
     }
 
     private void Release(Entry entry)
