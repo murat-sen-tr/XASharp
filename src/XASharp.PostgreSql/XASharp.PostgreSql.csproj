@@ -3,6 +3,7 @@
     <Description>Enlists PostgreSQL prepared transactions with XASharp through Npgsql.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/TableName.cs" />
     <ProjectReference Include="../XASharp/XASharp.csproj" />
     <PackageReference Include="Npgsql" Version="$(XaNpgsqlVersion)" />
   </ItemGroup>

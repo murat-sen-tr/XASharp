@@ -10,23 +10,28 @@ public sealed class XaResource : IDisposable
     private readonly SqlConnection control;
     private readonly XaProcedures xp;
     private readonly string connectionString;
+    private readonly XaOutcomeTables? tables;
     private SqlConnection? data;
     private XaXid? active;
     private Guid physicalId;
     private bool disposed;
 
-    private XaResource(string connectionString)
+    private XaResource(string connectionString, XaOutcomeTables? tables)
     {
+        this.tables = tables;
         this.connectionString = connectionString;
         // DTC resolution must work even when recovery is blocking login to the application database.
         control = new(new SqlConnectionStringBuilder(connectionString) { InitialCatalog = "master" }.ConnectionString);
         xp = new(control);
     }
 
-    public static XaResource Open(string connectionString)
+    public static XaResource Open(string connectionString) => Open(connectionString, null);
+
+    /// <summary>Opens a control session whose tracked branches use the given outcome tables.</summary>
+    public static XaResource Open(string connectionString, XaOutcomeTables? tables)
     {
         _ = Propagation.Value;
-        var resource = new XaResource(IsolatedConnectionString(connectionString));
+        var resource = new XaResource(IsolatedConnectionString(connectionString), tables);
         try
         {
             resource.control.Open();
@@ -87,7 +92,7 @@ public sealed class XaResource : IDisposable
             if (Convert.ToInt32(probe.ExecuteScalar()) != 1)
                 throw new InvalidOperationException("The data session has no committable transaction after propagation.");
 
-            sqlTransactionId = trackOutcome ? XaBranchOutcomes.Register(session, connectionString, xid) : 0;
+            sqlTransactionId = trackOutcome ? XaBranchOutcomes.Register(session, connectionString, xid, tables) : 0;
             active = xid;
             physicalId = session.ClientConnectionId;
             return data = session;
@@ -143,7 +148,7 @@ public sealed class XaResource : IDisposable
     {
         try { Rollback(xid); }
         catch (XaException ex) when (ex.Status == -4) { /* Reconcile XAER_NOTA from durable evidence below. */ }
-        var outcome = XaBranchOutcomes.ConfirmRollback(connectionString, xid);
+        var outcome = XaBranchOutcomes.ConfirmRollback(connectionString, xid, tables);
         if (outcome != XaBranchOutcome.RolledBack)
             throw new InvalidOperationException($"SQL Server branch {xid}: expected rollback, observed {outcome}.");
     }

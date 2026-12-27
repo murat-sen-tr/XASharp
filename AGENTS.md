@@ -52,7 +52,7 @@ Live switches and connection settings: [docs/sqlserver-configuration.md](docs/sq
 - **Keep fixtures isolated.** The SQL Server XA recover scan sees other applications' branches; a recovery test must match the entire XID it created and verify only its own rows. The restart case deliberately restarts its named SQL Server container.
 - **`sql/*.sql` changes** ship inside the package; keep them in sync with the code that uses them and the setup docs.
 - **Redact** connection strings, passwords, bearer tokens, private hostnames and business payloads in any shared output; journals and DB dumps expose transaction history.
-- **Internals** are visible only along these `InternalsVisibleTo` edges (not transitive): `XASharp` → `SystemTransactions`; `SystemTransactions` → `Http`, `Tests`; `SqlServer.Xa` → `SqlServer.Xa.Tests`. Keep new cross-assembly access on these edges instead of widening public API.
+- **Internals** are visible only along these `InternalsVisibleTo` edges (not transitive): `XASharp` → `SystemTransactions`; `SystemTransactions` → `Http`, `Tests`; `SqlServer.Xa` → `SqlServer`, `SqlServer.Xa.Tests`. Keep new cross-assembly access on these edges instead of widening public API.
 - **Docs language:** English, except `README.tr.md` and `docs/transactionscope-test-map.md` (Turkish). Update both READMEs when user-facing behavior changes.
 
 ## CI and releases
