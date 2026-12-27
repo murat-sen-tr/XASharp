@@ -88,12 +88,347 @@ public sealed class LastResourceTests : IDisposable
         }
     }
 
+    [Fact]
+    public void LastResourceCommitsAfterEveryPrepareAndDecidesTheTransaction()
+    {
+        var log = new List<string>();
+        var branch = new FakeBranchResource("branch") { Log = log };
+        var last = new FakeLastResource("last") { Log = log };
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last });
+        using var tx = Begin(owner);
+        var local = last.Enlist(tx);
+        tx.Rent("branch").Dispose();
+        last.OnCommit = () => Assert.Null(owner.GetStatus(tx.Id).Decision);
+        tx.Commit();
+
+        Assert.Equal(["attach", "prepare", "commit", "resolve Commit"], log);
+        var status = owner.GetStatus(tx.Id);
+        Assert.Equal(Decision.Commit, status.Decision);
+        Assert.True(status.Complete);
+        Assert.Equal("last", Assert.Single(status.Participants, p => p.LastResource).Resource);
+        Assert.Equal(ConnectionState.Closed, local.State);
+        Assert.Empty(owner.RecoverPending());
+    }
+
+    [Fact]
+    public void RejectedPrepareRollsBackTheLastResourceWithoutCommittingIt()
+    {
+        var branch = new FakeBranchResource("branch") { RejectPrepare = true };
+        var last = new FakeLastResource("last");
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last });
+        using var tx = Begin(owner);
+        last.Enlist(tx);
+        tx.Rent("branch").Dispose();
+        Assert.Throws<InvalidOperationException>(tx.Commit);
+
+        Assert.Equal(0, last.Commits);
+        Assert.True(last.LocalRolledBack);
+        Assert.Equal(Decision.Rollback, owner.GetStatus(tx.Id).Decision);
+        Assert.True(owner.GetStatus(tx.Id).Complete);
+        Assert.Equal(Decision.Rollback, Assert.Single(branch.Deliveries));
+    }
+
+    [Fact]
+    public void OnlyOneLastResourceAndOneRolePerResourceAreAccepted()
+    {
+        var branch = new BranchAndLast("both");
+        var first = new FakeLastResource("first");
+        var second = new FakeLastResource("second");
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, first, second });
+        using var tx = Begin(owner);
+        tx.Rent("both").Dispose();
+        using var db = Open();
+        using var local = db.BeginTransaction();
+        Assert.Throws<InvalidOperationException>(() => tx.EnlistLast("both", db, local));
+        first.Enlist(tx);
+        Assert.Throws<InvalidOperationException>(() => second.Enlist(tx));
+        Assert.Equal(2, owner.GetStatus(tx.Id).Participants.Count);
+        tx.Commit(); // A refused argument leaves the enlisted work usable.
+        Assert.Equal(1, first.Commits);
+        Assert.Equal(0, second.Commits);
+    }
+
+    [Fact]
+    public void LastResourceRequiresItsOwnOpenTransactionAndASupportingResource()
+    {
+        var branch = new FakeBranchResource("branch");
+        var last = new FakeLastResource("last");
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last });
+        using var tx = Begin(owner);
+        using var one = Open();
+        using var other = Open();
+        using var local = one.BeginTransaction();
+        Assert.Throws<ArgumentException>(() => tx.EnlistLast("last", other, local));
+        Assert.Throws<InvalidOperationException>(() => tx.EnlistLast("branch", one, local));
+        Assert.Empty(owner.GetStatus(tx.Id).Participants);
+        Assert.Equal(ConnectionState.Open, one.State);
+    }
+
+    [Fact]
+    public void LastResourceConnectionIsLeasedExclusivelyAndBlocksCompletion()
+    {
+        var last = new FakeLastResource("last");
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last });
+        using var tx = Begin(owner);
+        var local = last.Enlist(tx);
+        using (var lease = tx.Rent("last"))
+        {
+            Assert.Same(local, lease.Connection);
+            Assert.Throws<InvalidOperationException>(() => tx.Rent("last"));
+            Assert.Throws<InvalidOperationException>(tx.Commit);
+        }
+        tx.Commit();
+        Assert.Equal(1, last.Commits);
+    }
+
+    [Fact]
+    public void FailedAttachRollsBackTheCallersTransaction()
+    {
+        var last = new FakeLastResource("last") { RejectAttach = true };
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last });
+        using var tx = Begin(owner);
+        Assert.Throws<IOException>(() => last.Enlist(tx));
+        Assert.Throws<InvalidOperationException>(() => tx.Rent("last"));
+        Assert.Throws<InvalidOperationException>(tx.Commit);
+        Assert.Equal(0, last.Commits);
+        Assert.True(last.LocalRolledBack);
+        Assert.True(owner.GetStatus(tx.Id).Complete);
+        Assert.Equal(Decision.Rollback, owner.GetStatus(tx.Id).Decision);
+    }
+
+    [Fact]
+    public void ClosedLastConnectionVetoesCommit()
+    {
+        var last = new FakeLastResource("last");
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last });
+        using var tx = Begin(owner);
+        last.Enlist(tx);
+        using (var lease = tx.Rent("last")) lease.Connection.Close();
+        Assert.Throws<InvalidOperationException>(tx.Commit);
+        Assert.Equal(0, last.Commits);
+        Assert.Equal(Decision.Rollback, owner.GetStatus(tx.Id).Decision);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LostCommitReplyIsDecidedByTheMarker(bool committed)
+    {
+        var branch = new FakeBranchResource("branch");
+        var last = new FakeLastResource("last") { LoseCommitReply = true, CommitReachesServer = committed };
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last });
+        using var tx = Begin(owner);
+        var local = last.Enlist(tx);
+        tx.Rent("branch").Dispose();
+        last.OnConfirm = () => Assert.Equal(ConnectionState.Closed, local.State); // A live session could hold the marker lock.
+        if (committed) tx.Commit();
+        else Assert.IsType<IOException>(Assert.Throws<InvalidOperationException>(tx.Commit).InnerException);
+
+        var expected = committed ? Decision.Commit : Decision.Rollback;
+        Assert.Equal(expected, owner.GetStatus(tx.Id).Decision);
+        Assert.True(owner.GetStatus(tx.Id).Complete);
+        Assert.Equal(expected, Assert.Single(branch.Deliveries));
+        Assert.Equal(1, last.Commits);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnreadableOutcomeStaysUndecidedUntilRecoveryCanReadIt(bool committed)
+    {
+        var branch = new FakeBranchResource("branch");
+        var last = new FakeLastResource("last") { LoseCommitReply = true, CommitReachesServer = committed, Unreadable = true };
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last });
+        Guid id;
+        using (var tx = Begin(owner))
+        {
+            id = tx.Id;
+            last.Enlist(tx);
+            tx.Rent("branch").Dispose();
+            Assert.Throws<RecoveryRequiredException>(tx.Commit);
+        }
+        var pending = Assert.Single(owner.RecoverPending());
+        Assert.Null(pending.Status.Decision);
+        Assert.Contains("last", Assert.Single(pending.Errors));
+        Assert.Empty(branch.Deliveries);
+
+        last.Unreadable = false;
+        var result = Assert.Single(owner.RecoverPending());
+        var expected = committed ? Decision.Commit : Decision.Rollback;
+        Assert.Equal(expected, result.Status.Decision);
+        Assert.True(result.Status.Complete);
+        Assert.Equal(expected, Assert.Single(branch.Deliveries));
+        Assert.Equal(1, last.Commits);
+        Assert.Empty(owner.RecoverPending());
+    }
+
+    [Fact]
+    public void UndecidedTransactionDoesNotBlockTheRecoveryOfOthers()
+    {
+        var branch = new FakeBranchResource("branch");
+        var last = new FakeLastResource("last") { LoseCommitReply = true, Unreadable = true };
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last });
+        using (var stuck = Begin(owner)) { last.Enlist(stuck); Assert.Throws<RecoveryRequiredException>(stuck.Commit); }
+        branch.LoseReplies = 1;
+        using (var other = Begin(owner))
+        {
+            other.Rent("branch").Dispose();
+            Assert.Throws<RecoveryRequiredException>(other.Commit);
+        }
+        Assert.Equal([false, true], owner.RecoverPending().Select(r => r.Status.Complete));
+    }
+
+    [Theory]
+    [InlineData("identity")]
+    [InlineData("missing")]
+    [InlineData("not-last")]
+    public void ChangedLastResourceConfigurationNeverDecides(string change)
+    {
+        var last = new FakeLastResource("last") { LoseCommitReply = true, CommitReachesServer = true, Unreadable = true };
+        Guid id;
+        using (var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last }))
+        using (var tx = Begin(owner)) { id = tx.Id; last.Enlist(tx); Assert.Throws<RecoveryRequiredException>(tx.Commit); }
+
+        var replacement = new FakeLastResource("last") { RecoveryIdentity = "elsewhere" };
+        IRecoverableResource[] resources = change switch
+        {
+            "identity" => [replacement],
+            "missing" => [],
+            _ => [new FakeBranchResource("last")]
+        };
+        using (var owner = new TransactionCoordinator(Journal, resources))
+        {
+            Assert.Single(Assert.Single(owner.RecoverPending()).Errors);
+            Assert.Null(owner.GetStatus(id).Decision);
+            Assert.Equal(0, replacement.Confirms);
+        }
+        last.Unreadable = false;
+        using (var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last }))
+            Assert.Equal(Decision.Commit, Assert.Single(owner.RecoverPending()).Status.Decision);
+    }
+
+    [Fact]
+    public void DecidedCommitIsAcknowledgedWithoutTouchingTheLastResource()
+    {
+        var branch = new FakeBranchResource("branch") { LoseReplies = 1 };
+        var last = new FakeLastResource("last");
+        using (var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last }))
+        using (var tx = Begin(owner))
+        {
+            last.Enlist(tx);
+            tx.Rent("branch").Dispose();
+            Assert.Throws<RecoveryRequiredException>(tx.Commit);
+        }
+        using (var db = new SqliteConnection($"Data Source={Journal};Pooling=False")) // Stopped before its acknowledgement.
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "UPDATE participants SET acknowledged=0";
+            Assert.Equal(2, cmd.ExecuteNonQuery());
+        }
+        using var restarted = new TransactionCoordinator(Journal, new IRecoverableResource[] { branch, last });
+        Assert.True(Assert.Single(restarted.RecoverPending()).Status.Complete);
+        Assert.Equal(1, last.Commits);
+        Assert.Equal(0, last.Confirms);
+    }
+
+    [Fact]
+    public async Task ExpiryWaitsForTheRunningCommandOnTheLastResource()
+    {
+        var last = new FakeLastResource("last");
+        using var owner = new TransactionCoordinator(Journal, new IRecoverableResource[] { last });
+        using var tx = owner.Begin(Guid.NewGuid(), TimeSpan.FromMilliseconds(300), IsolationLevel.ReadCommitted);
+        last.Enlist(tx);
+        using (var lease = tx.Rent("last"))
+        {
+            await Task.Delay(700);
+            Assert.False(last.LocalRolledBack);
+            Assert.Null(owner.GetStatus(tx.Id).Decision);
+            using var cmd = lease.Connection.CreateCommand();
+            cmd.CommandText = "SELECT 1";
+            Assert.Equal(1L, cmd.ExecuteScalar());
+        }
+        Assert.True(last.LocalRolledBack);
+        Assert.Equal(0, last.Commits);
+        Assert.Equal(Decision.Rollback, owner.GetStatus(tx.Id).Decision);
+        Assert.True(owner.GetStatus(tx.Id).Complete);
+    }
+
+    private static ManagedTransaction Begin(TransactionCoordinator owner) => owner.Begin(Guid.NewGuid(), Timeout, IsolationLevel.ReadCommitted);
+    private static SqliteConnection Open()
+    {
+        var db = new SqliteConnection("Data Source=:memory:");
+        db.Open();
+        return db;
+    }
+
+    private sealed class BranchAndLast(string key) : IIsolatedTransactionResource, ILastResource
+    {
+        private readonly FakeBranchResource branch = new(key);
+        public string Key => key;
+        public string RecoveryIdentity => key;
+        public ITransactionBranch Start(BranchId id, TimeSpan remaining) => branch.Start(id, remaining);
+        public ITransactionBranch Start(BranchId id, TimeSpan remaining, IsolationLevel isolation) => branch.Start(id, remaining, isolation);
+        public void Resolve(BranchId id, Decision decision) => branch.Resolve(id, decision);
+        public void Attach(BranchId id, DbConnection connection, DbTransaction transaction) => throw new InvalidOperationException("Unexpected attach.");
+        public void Commit(BranchId id, DbConnection connection, DbTransaction transaction) => throw new InvalidOperationException("Unexpected commit.");
+        public Decision Confirm(BranchId id) => throw new InvalidOperationException("Unexpected confirm.");
+    }
+
+    // The marker set stands in for the database. The connection is real, so lease and closure rules apply to it.
+    private sealed class FakeLastResource(string key) : ILastResource
+    {
+        private readonly HashSet<BranchId> committed = [];
+        private SqliteConnection? local;
+        public string Key { get; } = key;
+        public string RecoveryIdentity { get; init; } = key;
+        public List<string> Log { get; init; } = [];
+        public bool RejectAttach, LoseCommitReply, CommitReachesServer, Unreadable, LocalRolledBack;
+        public Action? OnCommit, OnConfirm;
+        public int Commits, Confirms;
+
+        public DbConnection Enlist(ManagedTransaction tx)
+        {
+            local = Open();
+            SQLitePCL.raw.sqlite3_rollback_hook(local.Handle, _ => LocalRolledBack = true, null);
+            tx.EnlistLast(Key, local, local.BeginTransaction());
+            return local;
+        }
+
+        public void Attach(BranchId id, DbConnection connection, DbTransaction transaction)
+        {
+            Log.Add("attach");
+            if (RejectAttach) throw new IOException("Marker was refused.");
+        }
+
+        public void Commit(BranchId id, DbConnection connection, DbTransaction transaction)
+        {
+            Log.Add("commit");
+            Commits++;
+            OnCommit?.Invoke();
+            if (!LoseCommitReply || CommitReachesServer) committed.Add(id);
+            if (LoseCommitReply) throw new IOException("Lost commit reply.");
+            transaction.Commit();
+        }
+
+        public Decision Confirm(BranchId id)
+        {
+            Confirms++;
+            OnConfirm?.Invoke();
+            if (Unreadable) throw new TimeoutException("Marker is locked.");
+            return committed.Contains(id) ? Decision.Commit : Decision.Rollback;
+        }
+
+        public void Resolve(BranchId id, Decision decision) => throw new InvalidOperationException("A last resource has no prepared branch.");
+    }
+
     private sealed class FakeBranchResource(string key) : IIsolatedTransactionResource
     {
         public string Key { get; } = key;
         public string RecoveryIdentity { get; init; } = key;
+        public List<string> Log { get; init; } = [];
         public bool RejectPrepare;
-        public bool Prepared;
+        public int LoseReplies;
         public IsolationLevel? Isolation;
         public List<BranchId> Started { get; } = [];
         public List<Decision> Deliveries { get; } = [];
@@ -107,7 +442,14 @@ public sealed class LastResourceTests : IDisposable
             db.Open();
             return new Branch(this, db);
         }
-        public void Resolve(BranchId id, Decision decision) => Deliveries.Add(decision);
+        public void Resolve(BranchId id, Decision decision)
+        {
+            Log.Add($"resolve {decision}");
+            Deliveries.Add(decision);
+            if (LoseReplies == 0) return;
+            LoseReplies--;
+            throw new IOException("Lost participant acknowledgement.");
+        }
 
         private sealed class Branch(FakeBranchResource owner, DbConnection connection) : ITransactionBranch
         {
@@ -115,7 +457,7 @@ public sealed class LastResourceTests : IDisposable
             public PrepareVote Prepare()
             {
                 if (owner.RejectPrepare) throw new InvalidOperationException("Rejected prepare.");
-                owner.Prepared = true;
+                owner.Log.Add("prepare");
                 return PrepareVote.Prepared;
             }
             public void EndForRollback() { }

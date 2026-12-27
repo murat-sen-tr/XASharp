@@ -91,6 +91,13 @@ public sealed class ManagedTransaction : IDisposable
         }
     }
 
+    /// <summary>
+    /// Enlists the caller's open connection and local transaction as the resource that decides this transaction.
+    /// Ownership of both passes to this transaction. Use the connection through Rent afterwards.
+    /// </summary>
+    public void EnlistLast(string resourceKey, System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction) =>
+        throw new NotImplementedException();
+
     private void Release(Entry entry)
     {
         lock (gate)
