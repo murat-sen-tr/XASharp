@@ -3,6 +3,7 @@
     <Description>Enlists PostgreSQL-backed HTTP services in XASharp transactions using ASP.NET Core middleware and an HTTP client handler.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/TableName.cs" />
     <ProjectReference Include="../XASharp.SystemTransactions/XASharp.SystemTransactions.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../XASharp.PostgreSql/XASharp.PostgreSql.csproj" />

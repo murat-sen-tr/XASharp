@@ -21,17 +21,19 @@ public sealed partial class PostgresHttpParticipant
     private readonly PostgresResource pg;
     private readonly string controlConnection;
     private readonly byte[] secret;
+    private readonly PostgresHttpTables tables;
     internal string Identity { get; }
     internal ImportedBranchDataSource Imported { get; } = new();
     public DbDataSource DataSource => Imported;
 
-    public PostgresHttpParticipant(string identity, string connectionString, string token)
+    public PostgresHttpParticipant(string identity, string connectionString, string token, PostgresHttpTables? tables = null)
     {
+        this.tables = tables ??= new();
         ArgumentException.ThrowIfNullOrWhiteSpace(identity);
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         Identity = identity;
         secret = SHA256.HashData(Encoding.UTF8.GetBytes($"Bearer {token}"));
-        pg = new PostgresResource(identity, connectionString);
+        pg = new PostgresResource(identity, connectionString, tables.Outcome);
         controlConnection = new NpgsqlConnectionStringBuilder(connectionString)
             { Pooling = false, Enlist = false, Multiplexing = false }.ConnectionString;
     }
@@ -51,11 +53,11 @@ public sealed partial class PostgresHttpParticipant
         using var db = await LockAsync(id, ct);
         if (deadline <= DateTimeOffset.UtcNow) return new(409);
         await RegisterAsync(db, id, hash, ct);
-        using var state = new NpgsqlCommand("""
+        using var state = new NpgsqlCommand($"""
             SELECT r.global_id=$2 AND r.request_hash=$3,
-                EXISTS(SELECT FROM public.xa_branch_outcome WHERE branch_id=$1),
+                EXISTS(SELECT FROM {tables.QuotedOutcome} WHERE branch_id=$1),
                 EXISTS(SELECT FROM pg_prepared_xacts WHERE gid=$4 AND database=current_database())
-            FROM public.xa_http_request r WHERE r.branch_id=$1
+            FROM {tables.QuotedRequest} r WHERE r.branch_id=$1
             """, db);
         state.Parameters.AddWithValue(id.Qualifier);
         state.Parameters.AddWithValue(id.GlobalId);
@@ -80,10 +82,10 @@ public sealed partial class PostgresHttpParticipant
     }
 
     // Save under the branch lock before PREPARE. A cached reply counts only alongside the live GID.
-    private static async Task SaveReply(NpgsqlConnection db, BranchId id, BusinessReply reply, CancellationToken ct)
+    private async Task SaveReply(NpgsqlConnection db, BranchId id, BusinessReply reply, CancellationToken ct)
     {
-        using var cmd = new NpgsqlCommand("""
-            INSERT INTO public.xa_http_reply (branch_id,status,content_type,body) VALUES ($1,$2,$3,$4)
+        using var cmd = new NpgsqlCommand($"""
+            INSERT INTO {tables.QuotedReply} (branch_id,status,content_type,body) VALUES ($1,$2,$3,$4)
             ON CONFLICT (branch_id) DO UPDATE SET status=EXCLUDED.status,content_type=EXCLUDED.content_type,body=EXCLUDED.body
             """, db);
         cmd.Parameters.AddWithValue(id.Qualifier);
@@ -93,9 +95,9 @@ public sealed partial class PostgresHttpParticipant
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task<BusinessReply> ReadReply(NpgsqlConnection db, BranchId id, CancellationToken ct)
+    private async Task<BusinessReply> ReadReply(NpgsqlConnection db, BranchId id, CancellationToken ct)
     {
-        using var cmd = new NpgsqlCommand("SELECT status,content_type,body FROM public.xa_http_reply WHERE branch_id=$1", db);
+        using var cmd = new NpgsqlCommand($"SELECT status,content_type,body FROM {tables.QuotedReply} WHERE branch_id=$1", db);
         cmd.Parameters.AddWithValue(id.Qualifier);
         using var row = await cmd.ExecuteReaderAsync(ct);
         if (!await row.ReadAsync(ct)) throw new InvalidDataException("Prepared branch is missing its business response.");
@@ -114,11 +116,11 @@ public sealed partial class PostgresHttpParticipant
         pg.Resolve(id, decision);
     }
 
-    private static async Task<bool> RegisterAsync(NpgsqlConnection db, BranchId id, byte[] hash, CancellationToken ct)
+    private async Task<bool> RegisterAsync(NpgsqlConnection db, BranchId id, byte[] hash, CancellationToken ct)
     {
-        using var register = new NpgsqlCommand("""
-            INSERT INTO public.xa_http_request (branch_id,global_id,request_hash)
-            SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT FROM public.xa_branch_outcome WHERE branch_id=$1)
+        using var register = new NpgsqlCommand($"""
+            INSERT INTO {tables.QuotedRequest} (branch_id,global_id,request_hash)
+            SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT FROM {tables.QuotedOutcome} WHERE branch_id=$1)
             ON CONFLICT (branch_id) DO NOTHING
             """, db);
         register.Parameters.AddWithValue(id.Qualifier);

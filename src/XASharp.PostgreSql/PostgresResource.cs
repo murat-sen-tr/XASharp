@@ -7,17 +7,22 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
 {
     private readonly string connectionString;
     private readonly string database;
+    private readonly string outcomeTable;
+    public const string DefaultOutcomeTable = "public.xa_branch_outcome";
     public string Key { get; }
     public string RecoveryIdentity { get; }
 
-    public PostgresResource(string key, string connectionString, string outcomeTable = "public.xa_branch_outcome")
+    public PostgresResource(string key, string connectionString, string outcomeTable = DefaultOutcomeTable)
     {
+        this.outcomeTable = TableName.Quote(outcomeTable, '"', '"');
         Key = key;
         var settings = new NpgsqlConnectionStringBuilder(connectionString) { Enlist = false, Pooling = false, Multiplexing = false };
         ArgumentException.ThrowIfNullOrWhiteSpace(settings.Database);
         database = settings.Database;
         this.connectionString = settings.ConnectionString;
         RecoveryIdentity = "postgres:" + new NpgsqlConnectionStringBuilder { Host = settings.Host, Port = settings.Port, Database = settings.Database }.ConnectionString;
+        // Recovery under another name would read an empty table and could take committed work for missing work.
+        if (outcomeTable != DefaultOutcomeTable) RecoveryIdentity += ";outcome=" + outcomeTable;
     }
 
     // Only internally generated hex digits enter PostgreSQL's required string literal.
@@ -81,9 +86,9 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
         // a live one. An asynchronous commit could be lost after the other participants commit.
         using (var check = connection.CreateCommand())
         {
-            check.CommandText = """
+            check.CommandText = $"""
                 SELECT committed, CASE current_setting('synchronous_commit') WHEN 'off' THEN set_config('synchronous_commit', 'on', true) END
-                FROM public.xa_branch_outcome WHERE branch_id=$1 AND global_id=$2
+                FROM {outcomeTable} WHERE branch_id=$1 AND global_id=$2
                 """;
             check.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.Qualifier });
             check.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.GlobalId });
@@ -101,7 +106,7 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
 
     // The insert waits for an in-flight marker, subject to lock_timeout. It either finds a committed marker or
     // leaves a rollback marker behind that refuses a late one.
-    private static Decision ReserveRollback(NpgsqlConnection connection, BranchId id)
+    private Decision ReserveRollback(NpgsqlConnection connection, BranchId id)
     {
         Mark(connection, id, committed: false);
         return ReadOutcome(connection, id) ?? throw new InvalidOperationException($"PostgreSQL branch {id} has no readable outcome.");
@@ -119,19 +124,19 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
         catch { connection.Dispose(); throw; }
     }
 
-    private static Decision? ReadOutcome(NpgsqlConnection connection, BranchId id)
+    private Decision? ReadOutcome(NpgsqlConnection connection, BranchId id)
     {
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT committed FROM public.xa_branch_outcome WHERE branch_id=$1 AND global_id=$2";
+        cmd.CommandText = $"SELECT committed FROM {outcomeTable} WHERE branch_id=$1 AND global_id=$2";
         cmd.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.Qualifier });
         cmd.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.GlobalId });
         return cmd.ExecuteScalar() is bool committed ? committed ? Decision.Commit : Decision.Rollback : null;
     }
 
-    private static void Mark(NpgsqlConnection connection, BranchId id, bool committed)
+    private void Mark(NpgsqlConnection connection, BranchId id, bool committed)
     {
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = "INSERT INTO public.xa_branch_outcome (branch_id,global_id,committed) VALUES ($1,$2,$3)";
+        cmd.CommandText = $"INSERT INTO {outcomeTable} (branch_id,global_id,committed) VALUES ($1,$2,$3)";
         if (!committed) cmd.CommandText += " ON CONFLICT (branch_id) DO NOTHING";
         cmd.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.Qualifier });
         cmd.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.GlobalId });

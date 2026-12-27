@@ -3,6 +3,7 @@
     <Description>Manages SQL Server XA branches over Microsoft.Data.SqlClient, including prepare, recovery and tracked outcomes.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/TableName.cs" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="$(XaSqlClientVersion)" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="$(XaPkcsVersion)" Condition="'$(XaPkcsVersion)' != ''" />
     <InternalsVisibleTo Include="XASharp.SqlServer" />

@@ -72,8 +72,8 @@ public sealed partial class PostgresHttpParticipant
         using var db = await LockAsync(id, ct);
         if (!sessions.TryGetValue(id, out var session))
         {
-            using var replay = new NpgsqlCommand("""
-                SELECT EXISTS (SELECT FROM public.xa_http_request r JOIN pg_prepared_xacts p ON p.gid=$4
+            using var replay = new NpgsqlCommand($"""
+                SELECT EXISTS (SELECT FROM {tables.QuotedRequest} r JOIN pg_prepared_xacts p ON p.gid=$4
                     WHERE r.branch_id=$1 AND r.global_id=$2 AND r.prepared_through=$3 AND p.database=current_database())
                 """, db);
             replay.Parameters.AddWithValue(id.Qualifier);
@@ -88,8 +88,8 @@ public sealed partial class PostgresHttpParticipant
         {
             if (!sessions.ContainsKey(id) || session.Sequence != lastSequence || session.Deadline <= DateTimeOffset.UtcNow) return false;
             preparing = true;
-            using var mark = new NpgsqlCommand("""
-                UPDATE public.xa_http_request SET prepared_through=$3 WHERE branch_id=$1 AND global_id=$2
+            using var mark = new NpgsqlCommand($"""
+                UPDATE {tables.QuotedRequest} SET prepared_through=$3 WHERE branch_id=$1 AND global_id=$2
                 """, db);
             mark.Parameters.AddWithValue(id.Qualifier);
             mark.Parameters.AddWithValue(id.GlobalId);

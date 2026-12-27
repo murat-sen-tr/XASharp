@@ -303,7 +303,7 @@ public sealed class HttpServiceTests
             var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true };
             start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "XASharp.Samples.HttpOrderServices.dll"));
             start.Environment.Clear();
-            foreach (var key in new[] { "PATH", "HOME", "DOTNET_ROOT", "TMPDIR" })
+            foreach (var key in new[] { "PATH", "HOME", "DOTNET_ROOT", "TMPDIR", "XA_LEDGER_SCHEMA" })
                 if (Environment.GetEnvironmentVariable(key) is { } value) start.Environment[key] = value;
             foreach (var (key, value) in settings) start.Environment[key] = value;
             start.Environment["ASPNETCORE_URLS"] = Address;

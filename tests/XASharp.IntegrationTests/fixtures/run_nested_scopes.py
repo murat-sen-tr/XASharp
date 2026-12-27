@@ -48,7 +48,11 @@ def wait_ready(container, args, variables):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--http-services", action="store_true", help="Run the two-process HTTP participant scenarios.")
-    http_services = parser.parse_args().http_services
+    parser.add_argument("--custom-tables", action="store_true", help="Install the HTTP participant's tables under another schema.")
+    options = parser.parse_args()
+    http_services = options.http_services
+    if options.custom_tables and not http_services:
+        parser.error("--custom-tables applies to --http-services")
     if os.environ.get("ACCEPT_EULA") != "Y":
         raise SystemExit("Set ACCEPT_EULA=Y to accept the SQL Server Developer container license.")
     run("dotnet", "build", str(PROJECT), "-c", "Release", "-m:1", "--nologo")
@@ -62,6 +66,8 @@ def main():
     client = {"SQLCLIENT_XA_TESTS": "1", "SQLCLIENT_XA_NESTED_TESTS": "1"}
     if http_services:
         client["SQLCLIENT_XA_HTTP_TESTS"] = "1"
+    if options.custom_tables:
+        client["XA_LEDGER_SCHEMA"] = "xa_ops"
     containers = []
     run("docker", "network", "create", "--internal", name)
     try:
@@ -101,6 +107,12 @@ GRANT SELECT, INSERT ON dbo.XaBranchCommit TO {login};
             client[f"SQLCLIENT_XA_NESTED_{key.upper()}"] = f"Server=tcp:{sql},1433;Database={database};User ID={login};Password={pwd};Encrypt=True;TrustServerCertificate=True;Connect Timeout=5"
         for key, database, login, columns in PG_DATABASES:
             pwd = password()
+            custom = options.custom_tables and key == "ledger"
+            outcome, request, reply = (f"xa_ops.{table}" if custom else f"public.xa_{default}"
+                for table, default in (("outcome", "branch_outcome"), ("request", "http_request"), ("reply", "http_reply")))
+            names = f"CREATE SCHEMA xa_ops; GRANT USAGE ON SCHEMA xa_ops TO {login};\n" if custom else ""
+            settings = (f"SET xasharp.outcome_table='{outcome}'; SET xasharp.request_table='{request}'; SET xasharp.reply_table='{reply}';\n"
+                if custom else "")
             run(*psql, "-d", "postgres", variables=pg_admin, input=f"""
 CREATE ROLE {login} LOGIN PASSWORD '{pwd}';
 CREATE DATABASE {database};
@@ -108,20 +120,20 @@ REVOKE CONNECT ON DATABASE {database} FROM PUBLIC;
 GRANT CONNECT ON DATABASE {database} TO {login};
 """)
             run(*psql, "-d", database, variables=pg_admin, input=f"""
-{(ROOT / 'sql/postgres-branch-outcomes.sql').read_text()}
+{names}{settings}{(ROOT / 'sql/postgres-branch-outcomes.sql').read_text()}
 CREATE TABLE public.{key} (run_id uuid PRIMARY KEY, {columns});
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.{key} TO {login};
-GRANT SELECT, INSERT ON public.xa_branch_outcome TO {login};
+GRANT SELECT, INSERT ON {outcome} TO {login};
 """)
             client[f"SQLCLIENT_XA_NESTED_{key.upper()}"] = f"Host={pg};Database={database};Username={login};Password={pwd};Timeout=5"
             if http_services and key == "ledger":
                 run(*psql, "-d", database, variables=pg_admin,
-                    input=(ROOT / "sql/postgres-http-participant.sql").read_text()
+                    input=settings + (ROOT / "sql/postgres-http-participant.sql").read_text()
                     + (ROOT / "sql/postgres-http-replies.sql").read_text()
                     + (ROOT / "sql/postgres-http-work.sql").read_text()
-                    + f"\nGRANT SELECT, INSERT ON public.xa_http_request TO {login};"
-                    + f"\nGRANT UPDATE (prepared_through) ON public.xa_http_request TO {login};"
-                    + f"\nGRANT SELECT, INSERT, UPDATE ON public.xa_http_reply TO {login};")
+                    + f"\nGRANT SELECT, INSERT ON {request} TO {login};"
+                    + f"\nGRANT UPDATE (prepared_through) ON {request} TO {login};"
+                    + f"\nGRANT SELECT, INSERT, UPDATE ON {reply} TO {login};")
         output = PROJECT / "bin/Release/net10.0"
         with tempfile.TemporaryDirectory(prefix="sqlxa-nested-results-") as results:
             run("docker", "run", "--rm", "--network", name, "-v", f"{output}:/tests:ro", "-v", f"{results}:/results",

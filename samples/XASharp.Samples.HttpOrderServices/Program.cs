@@ -12,7 +12,9 @@ var identity = Required("XA_LEDGER_ID");
 var role = Required("XA_SERVICE_ROLE");
 if (role == "ledger")
 {
-    var participant = new PostgresHttpParticipant(identity, Required("XA_POSTGRES"), token);
+    var tables = Environment.GetEnvironmentVariable("XA_LEDGER_SCHEMA") is { Length: > 0 } schema
+        ? new PostgresHttpTables($"{schema}.outcome", $"{schema}.request", $"{schema}.reply") : null;
+    var participant = new PostgresHttpParticipant(identity, Required("XA_POSTGRES"), token, tables);
     builder.Services.AddSingleton(participant.DataSource);
     var ledgerApp = builder.Build();
     ledgerApp.UseRouting();

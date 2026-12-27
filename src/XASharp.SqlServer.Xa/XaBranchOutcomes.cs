@@ -9,23 +9,24 @@ public enum XaBranchOutcome { Unknown, Committed, RolledBack }
 public static class XaBranchOutcomes
 {
     // Same evidence for a caller's local transaction. A separate session still publishes the registration.
-    internal static void RegisterLocal(SqlConnection data, SqlTransaction transaction, string connectionString, XaXid xid)
+    internal static void RegisterLocal(SqlConnection data, SqlTransaction transaction, string connectionString, XaXid xid, XaOutcomeTables? tables)
     {
         using var durability = data.CreateCommand();
         durability.Transaction = transaction;
         durability.CommandText = "SELECT delayed_durability FROM sys.databases WHERE database_id = DB_ID()";
         if (Convert.ToInt32(durability.ExecuteScalar()) == 2)
             throw new NotSupportedException("DELAYED_DURABILITY = FORCED can lose an acknowledged commit after other participants commit.");
-        Register(data, new SqlConnectionStringBuilder(connectionString) { Enlist = false }.ConnectionString, xid, transaction);
+        Register(data, new SqlConnectionStringBuilder(connectionString) { Enlist = false }.ConnectionString, xid, tables, transaction);
     }
 
     // The marker must belong to the transaction that is about to commit, and its registration must be the published one.
-    internal static void RequireLocalMarker(SqlConnection data, SqlTransaction transaction, XaXid xid)
+    internal static void RequireLocalMarker(SqlConnection data, SqlTransaction transaction, XaXid xid, XaOutcomeTables? tables)
     {
+        tables ??= XaOutcomeTables.Default;
         using var check = data.CreateCommand();
         check.Transaction = transaction;
-        check.CommandText = """
-            SELECT COUNT(*) FROM dbo.XaBranchCommit AS c JOIN dbo.XaBranchRegistration AS r
+        check.CommandText = $"""
+            SELECT COUNT(*) FROM {tables.QuotedCommit} AS c JOIN {tables.QuotedRegistration} AS r
                 ON r.Xid = c.Xid AND r.SqlTransactionId = c.SqlTransactionId
                 WHERE c.Xid = @xid AND c.SqlTransactionId = CURRENT_TRANSACTION_ID();
             """;
@@ -34,12 +35,13 @@ public static class XaBranchOutcomes
             throw new InvalidOperationException($"The local transaction no longer carries the marker for SQL Server branch {xid}.");
     }
 
-    internal static long Register(SqlConnection data, string connectionString, XaXid xid, SqlTransaction? transaction = null)
+    internal static long Register(SqlConnection data, string connectionString, XaXid xid, XaOutcomeTables? tables, SqlTransaction? transaction = null)
     {
+        tables ??= XaOutcomeTables.Default;
         using var mark = data.CreateCommand();
         mark.Transaction = transaction;
-        mark.CommandText = """
-            INSERT dbo.XaBranchCommit (Xid, SqlTransactionId)
+        mark.CommandText = $"""
+            INSERT {tables.QuotedCommit} (Xid, SqlTransactionId)
             OUTPUT inserted.SqlTransactionId
             VALUES (@xid, CURRENT_TRANSACTION_ID());
             """;
@@ -51,7 +53,7 @@ public static class XaBranchOutcomes
         using var observer = new SqlConnection(connectionString);
         observer.Open();
         using var register = observer.CreateCommand();
-        register.CommandText = "INSERT dbo.XaBranchRegistration (Xid, SqlTransactionId) VALUES (@xid, @id)";
+        register.CommandText = $"INSERT {tables.QuotedRegistration} (Xid, SqlTransactionId) VALUES (@xid, @id)";
         register.Parameters.Add(XidParameter(xid));
         register.Parameters.Add("@id", SqlDbType.BigInt).Value = transactionId;
         register.ExecuteNonQuery();
@@ -63,19 +65,20 @@ public static class XaBranchOutcomes
     public static XaBranchOutcome Read(string connectionString, XaXid xid, XaOutcomeTables? tables = null)
     {
         ArgumentNullException.ThrowIfNull(xid);
-        return Read(connectionString, "r.Xid = @xid", XidParameter(xid));
+        return Read(connectionString, "r.Xid = @xid", XidParameter(xid), tables);
     }
 
     /// <summary>Look up the ID returned by StartTracked in the same database and retained history.
     /// An absent or ambiguous ID yields Unknown. Use the full XID across database lifetimes.</summary>
     public static XaBranchOutcome Read(string connectionString, long sqlTransactionId, XaOutcomeTables? tables = null) =>
-        Read(connectionString, "r.SqlTransactionId = @id", new SqlParameter("@id", SqlDbType.BigInt) { Value = sqlTransactionId });
+        Read(connectionString, "r.SqlTransactionId = @id", new SqlParameter("@id", SqlDbType.BigInt) { Value = sqlTransactionId }, tables);
 
-    internal static XaBranchOutcome ConfirmRollback(string connectionString, XaXid xid) =>
-        Read(connectionString, "r.Xid = @xid", XidParameter(xid), reserveRollback: true);
+    internal static XaBranchOutcome ConfirmRollback(string connectionString, XaXid xid, XaOutcomeTables? tables = null) =>
+        Read(connectionString, "r.Xid = @xid", XidParameter(xid), tables, reserveRollback: true);
 
-    private static XaBranchOutcome Read(string connectionString, string predicate, SqlParameter key, bool reserveRollback = false)
+    private static XaBranchOutcome Read(string connectionString, string predicate, SqlParameter key, XaOutcomeTables? tables, bool reserveRollback = false)
     {
+        tables ??= XaOutcomeTables.Default;
         var settings = new SqlConnectionStringBuilder(XaResource.IsolatedConnectionString(connectionString))
         {
             ApplicationIntent = ApplicationIntent.ReadWrite
@@ -86,11 +89,11 @@ public static class XaBranchOutcomes
         // The registration PK is shared by StartTracked and this reservation. A late registration
         // cannot return a usable session once recovery has claimed its XID. Leave conflicting
         // evidence untouched, including a marker whose registration is missing.
-        const string reserve = """
-            INSERT dbo.XaBranchRegistration (Xid, SqlTransactionId)
+        string reserve = $"""
+            INSERT {tables.QuotedRegistration} (Xid, SqlTransactionId)
                 SELECT @xid, NULL
-                WHERE NOT EXISTS (SELECT 1 FROM dbo.XaBranchRegistration WITH (UPDLOCK, HOLDLOCK) WHERE Xid = @xid)
-                  AND NOT EXISTS (SELECT 1 FROM dbo.XaBranchCommit WITH (UPDLOCK, HOLDLOCK) WHERE Xid = @xid);
+                WHERE NOT EXISTS (SELECT 1 FROM {tables.QuotedRegistration} WITH (UPDLOCK, HOLDLOCK) WHERE Xid = @xid)
+                  AND NOT EXISTS (SELECT 1 FROM {tables.QuotedCommit} WITH (UPDLOCK, HOLDLOCK) WHERE Xid = @xid);
             """;
         read.CommandText = $"""
             SET LOCK_TIMEOUT 0;
@@ -103,8 +106,8 @@ public static class XaBranchOutcomes
             SELECT CASE WHEN COUNT_BIG(*) = 1 THEN
                     MAX(CASE WHEN c.SqlTransactionId = r.SqlTransactionId THEN 1
                             WHEN c.Xid IS NULL THEN 2 ELSE 0 END) ELSE 0 END
-                FROM dbo.XaBranchRegistration AS r WITH (HOLDLOCK)
-                LEFT JOIN dbo.XaBranchCommit AS c WITH (UPDLOCK, HOLDLOCK) ON c.Xid = r.Xid
+                FROM {tables.QuotedRegistration} AS r WITH (HOLDLOCK)
+                LEFT JOIN {tables.QuotedCommit} AS c WITH (UPDLOCK, HOLDLOCK) ON c.Xid = r.Xid
                 WHERE {predicate};
             """;
         read.Parameters.Add(key);
