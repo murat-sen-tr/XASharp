@@ -85,7 +85,8 @@ public sealed class TableNameTests
     public void AnAlreadyExpandedIdentityIsNotAParticipantName()
     {
         var tables = new PostgresHttpTables("ops.outcome", "ops.request", "ops.reply");
-        Assert.Equal("ledger;v1", new PostgresHttpTables().Identify("ledger;v1"));
+        foreach (var name in new[] { "ledger;v1", "ledger;1.0,2.0,3.0" })
+            Assert.Equal(name, new PostgresHttpTables().Identify(name));
         Assert.Throws<ArgumentException>(() => tables.Identify(tables.Identify("ledger")));
         Assert.Throws<ArgumentException>(() => new PostgresHttpParticipant(tables.Identify("ledger"), Pg, "token"));
     }
