@@ -36,7 +36,7 @@ GO
 
 Set `SQLCLIENT_XA_TEST_CONNECTION` through your local secret environment with an explicit `Database=SqlClientXaTest`. Set `SQLCLIENT_XA_TESTS=1` to opt in. Missing or incorrect configuration after opt-in fails the SQL cases. A normal sample run uses the same connection variable.
 
-For a new tracked participant, install [branch-outcomes.sql](../sql/branch-outcomes.sql) in the business database. If the two outcome tables already exist with a nonnullable registration ID, quiesce XA writers and apply [upgrade-branch-registration.sql](../sql/upgrade-branch-registration.sql) before deploying the updated coordinator. The upgrade makes only the registration ID nullable and rebuilds its lookup index in one transaction. The existing registrations, commit markers and permissions are retained. The application needs SELECT and INSERT on both tables.
+For a new tracked participant, install [branch-outcomes.sql](../sql/branch-outcomes.sql) in the business database. If the two outcome tables already exist with a nonnullable registration ID, quiesce XA writers and apply [upgrade-branch-registration.sql](../sql/upgrade-branch-registration.sql) before deploying the updated coordinator. The upgrade makes only the registration ID nullable and rebuilds its lookup index in one transaction. The existing registrations, commit markers and permissions are retained. The application needs SELECT and INSERT on both tables, and DELETE as well if the coordinator [purges finished transactions](transaction-coordinator.md#purge-finished-transactions).
 
 ### Other table names
 
@@ -81,7 +81,7 @@ For mixed-database tests, use a dedicated PostgreSQL database named `sqlclient_x
 CREATE TABLE public.sqlclient_xa_probe (id uuid PRIMARY KEY);
 ```
 
-For the coordinator cases, also install [branch-outcomes.sql](../sql/branch-outcomes.sql) on SQL Server and [postgres-branch-outcomes.sql](../sql/postgres-branch-outcomes.sql) on PostgreSQL. Grant the application role SELECT and INSERT on all outcome tables, and SELECT, INSERT and DELETE on the two test marker tables. Preserve the outcome rows across restarts.
+For the coordinator cases, also install [branch-outcomes.sql](../sql/branch-outcomes.sql) on SQL Server and [postgres-branch-outcomes.sql](../sql/postgres-branch-outcomes.sql) on PostgreSQL. Grant the application role SELECT, INSERT and DELETE on all outcome tables (DELETE is for the purge cases), and SELECT, INSERT and DELETE on the two test marker tables. Preserve the outcome rows across restarts.
 
 Set `SQLCLIENT_XA_POSTGRES_TESTS=1` and `SQLCLIENT_XA_POSTGRES_CONNECTION` alongside the SQL Server settings. Run the same integration test command. The mixed cases check the outcome in each database. The coordinator tests launch and terminate dedicated child processes and reopen their temporary journals.
 

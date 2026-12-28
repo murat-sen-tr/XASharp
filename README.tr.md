@@ -61,6 +61,7 @@ SQL Server tarafı doğrulanmış `Microsoft.Data.SqlClient` sürümlerinin öze
 | Ürün kapsamı, kullanıcı hikâyeleri ve kabul ölçütleri | [PRD](docs/PRD.md) |
 | Bir .NET projesine ekleme ve veritabanlarını hazırlama | [Başlangıç kılavuzu](docs/getting-started.md) · [Kurulum ve yetkiler](docs/sqlserver-configuration.md) |
 | Kesinti sonrası kalıcı kararı ve satırları doğrulama | [Kurtarma deneyi](docs/recovery-walkthrough.md) |
+| Günlüğü ve sonuç tablolarını tamamlanmış işlerden temizleme | [Tamamlanmış işlerin temizliği](docs/transaction-coordinator.md#purge-finished-transactions) |
 | Test kapsamını inceleme ve katkıda bulunma | [Türkçe TransactionScope test eşlemesi](docs/transactionscope-test-map.md) · [Katkı kılavuzu](CONTRIBUTING.md) |
 
 ## Lisans

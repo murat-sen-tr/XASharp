@@ -18,6 +18,13 @@ The package includes the coordinator, SQLite decision journal, both database ada
 
 Provision the appropriate participant tables before opening the first branch. The package includes the SQL scripts under `tools/sql/`. [Database setup](https://github.com/murat-sen-tr/XASharp/blob/main/docs/sqlserver-configuration.md) · [Recovery walkthrough](https://github.com/murat-sen-tr/XASharp/blob/main/docs/recovery-walkthrough.md) · [Operating limits](https://github.com/murat-sen-tr/XASharp/blob/main/docs/known-limitations.md)
 
+## Upgrading from 0.1.0-preview.4
+
+Existing code works unchanged. The coordinator adds a completion column to an existing journal when it opens it; preview.4 can still open the file.
+
+- `TransactionCoordinator.PurgeCompleted(retention, maxTransactions)` deletes complete transactions from the targets and the journal. Grant DELETE on the outcome tables before calling it. Transactions with HTTP participants are retained. [Purging](https://github.com/murat-sen-tr/XASharp/blob/main/docs/transaction-coordinator.md#purge-finished-transactions)
+- Custom resources can implement `IForgettableResource` to take part.
+
 ## Upgrading from 0.1.0-preview.3
 
 Existing code and outcome tables work unchanged. The coordinator adds one column to an existing journal when it opens it. Do not go back to an earlier version while work is pending.
