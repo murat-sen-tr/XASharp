@@ -4,6 +4,7 @@ public sealed class TransactionCoordinator : IDisposable
 {
     private readonly object registry = new();
     private readonly object recovery = new();
+    private readonly object purging = new();
     private readonly Dictionary<string, IRecoverableResource> resources;
     private readonly HashSet<Guid> active = [];
     private bool disposed;
@@ -142,8 +143,53 @@ public sealed class TransactionCoordinator : IDisposable
         }
     }
 
-    public IReadOnlyList<RecoveryResult> PurgeCompleted(TimeSpan retention, int maxTransactions = int.MaxValue) =>
-        throw new NotImplementedException();
+    /// <summary>
+    /// Deletes finished transactions from every target and then from the journal, oldest first. A transaction qualifies once
+    /// it has been complete and past its deadline for <paramref name="retention"/>; completion counts from the first purge
+    /// that observes it. Pending, active and younger transactions stay, and so does any transaction with a resource that
+    /// is not an <see cref="IForgettableResource"/>. Returns one result per transaction attempted, at most
+    /// <paramref name="maxTransactions"/>; a result with errors stays in the journal and is attempted again by a later call.
+    /// </summary>
+    public IReadOnlyList<RecoveryResult> PurgeCompleted(TimeSpan retention, int maxTransactions = int.MaxValue)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(retention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxTransactions, 1);
+        lock (purging)
+        {
+            Guid[] expired;
+            lock (registry)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                var now = Clock.GetUtcNow();
+                Journal.StampCompleted(now);
+                expired = Journal.Expired(now - retention).Where(id => !active.Contains(id)).ToArray();
+            }
+            var results = new List<RecoveryResult>();
+            // A target that failed once is likely down. Its other transactions wait for the next call instead of each timing out.
+            var failed = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in expired)
+            {
+                if (results.Count == maxTransactions) break;
+                var status = Journal.Read(id);
+                if (status.Participants.Any(p => failed.Contains(p.Resource) ||
+                    resources.TryGetValue(p.Resource, out var resource) && resource is not IForgettableResource)) continue;
+                var errors = new List<string>();
+                foreach (var participant in status.Participants)
+                {
+                    try { ((IForgettableResource)Resource(participant)).Forget(participant.Branch); }
+                    catch (Exception ex)
+                    {
+                        failed.Add(participant.Resource);
+                        errors.Add($"{participant.Resource}: {ex.Message}");
+                        break;
+                    }
+                }
+                if (errors.Count == 0 && !Journal.Forget(id)) errors.Add("The journal no longer holds this transaction as complete.");
+                results.Add(new(status, errors));
+            }
+            return results;
+        }
+    }
 
     public async Task RunRecoveryAsync(TimeSpan interval, Action<RecoveryResult> observe, CancellationToken stop)
     {
@@ -158,7 +204,7 @@ public sealed class TransactionCoordinator : IDisposable
 
     public void Dispose()
     {
-        lock (recovery) lock (registry)
+        lock (recovery) lock (purging) lock (registry)
         {
             if (active.Count != 0) throw new InvalidOperationException("Finish active transactions before closing the coordinator.");
             if (disposed) return;

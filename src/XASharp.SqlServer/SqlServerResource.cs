@@ -74,7 +74,7 @@ public sealed class SqlServerResource(string key, string connectionString, XaOut
         transaction.Commit();
     }
 
-    public void Forget(BranchId id) => throw new NotImplementedException();
+    public void Forget(BranchId id) => XaBranchOutcomes.Forget(connectionString, Xid(id), tables);
 
     public Decision Confirm(BranchId id) => XaBranchOutcomes.ConfirmRollback(connectionString, Xid(id), tables) switch
     {

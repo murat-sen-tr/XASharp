@@ -128,6 +128,25 @@ public static class XaBranchOutcomes
         catch (SqlException e) when (e.Number == 1222) { return XaBranchOutcome.Unknown; }
     }
 
+    // Both rows go together: a registration left without its marker would read as a rollback.
+    internal static void Forget(string connectionString, XaXid xid, XaOutcomeTables? tables)
+    {
+        tables ??= XaOutcomeTables.Default;
+        using var observer = new SqlConnection(XaResource.IsolatedConnectionString(connectionString));
+        observer.Open();
+        using var forget = observer.CreateCommand();
+        forget.CommandText = $"""
+            SET LOCK_TIMEOUT 2000;
+            SET XACT_ABORT ON;
+            BEGIN TRANSACTION;
+            DELETE {tables.QuotedCommit} WHERE Xid = @xid;
+            DELETE {tables.QuotedRegistration} WHERE Xid = @xid;
+            COMMIT;
+            """;
+        forget.Parameters.Add(XidParameter(xid));
+        forget.ExecuteNonQuery();
+    }
+
     private static SqlParameter XidParameter(XaXid xid) =>
         new("@xid", SqlDbType.VarChar, 266) { Value = xid.ToString() };
 }

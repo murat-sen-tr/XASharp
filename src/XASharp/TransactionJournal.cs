@@ -32,10 +32,11 @@ internal sealed class TransactionJournal : IDisposable
                 PRAGMA fullfsync=ON;
                 """);
             UpgradeParticipants();
+            UpgradeTransactions();
             if (createIfMissing) Execute("""
                 BEGIN EXCLUSIVE;
                 CREATE TABLE IF NOT EXISTS transactions (
-                    id TEXT PRIMARY KEY NOT NULL, deadline INTEGER NOT NULL, decision INTEGER CHECK (decision IN (1, 2))
+                    id TEXT PRIMARY KEY NOT NULL, deadline INTEGER NOT NULL, decision INTEGER CHECK (decision IN (1, 2)), completed INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS participants (
                     tx TEXT NOT NULL REFERENCES transactions(id), resource TEXT NOT NULL, identity TEXT NOT NULL, branch TEXT NOT NULL UNIQUE,
@@ -44,7 +45,7 @@ internal sealed class TransactionJournal : IDisposable
                 );
                 COMMIT;
                 """);
-            else Execute("SELECT t.id,t.deadline,t.decision,p.tx,p.resource,p.identity,p.branch,p.acknowledged,p.last_resource FROM transactions t, participants p LIMIT 0");
+            else Execute("SELECT t.id,t.deadline,t.decision,t.completed,p.tx,p.resource,p.identity,p.branch,p.acknowledged,p.last_resource FROM transactions t, participants p LIMIT 0");
         }
         catch { try { db.Dispose(); } finally { ownership.Dispose(); } throw; }
     }
@@ -57,6 +58,54 @@ internal sealed class TransactionJournal : IDisposable
         cmd.CommandText = "SELECT count(*) > 0 AND NOT max(name='last_resource') FROM pragma_table_info('participants')";
         if (cmd.ExecuteScalar() is 1L)
             Execute("ALTER TABLE participants ADD COLUMN last_resource INTEGER NOT NULL DEFAULT 0 CHECK (last_resource IN (0, 1))");
+    }
+
+    // Journals written before purging existed lack the completion time. Their finished transactions get one when a purge first sees them.
+    private void UpgradeTransactions()
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT count(*) > 0 AND NOT max(name='completed') FROM pragma_table_info('transactions')";
+        if (cmd.ExecuteScalar() is 1L) Execute("ALTER TABLE transactions ADD COLUMN completed INTEGER");
+    }
+
+    private const string Finished = "decision IS NOT NULL AND NOT EXISTS (SELECT 1 FROM participants p WHERE p.tx=transactions.id AND p.acknowledged=0)";
+
+    // Completion is recorded when a purge first observes it, which is never earlier than the real completion.
+    internal void StampCompleted(DateTimeOffset now) =>
+        Execute($"UPDATE transactions SET completed=$now WHERE completed IS NULL AND {Finished}", ("$now", now.ToUnixTimeMilliseconds()));
+
+    internal List<Guid> Expired(DateTimeOffset cutoff)
+    {
+        lock (gate)
+        {
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = $"SELECT id FROM transactions WHERE completed <= $cutoff AND deadline <= $cutoff AND {Finished} ORDER BY rowid";
+            cmd.Parameters.AddWithValue("$cutoff", cutoff.ToUnixTimeMilliseconds());
+            using var reader = cmd.ExecuteReader();
+            var ids = new List<Guid>();
+            while (reader.Read()) ids.Add(Guid.Parse(reader.GetString(0)));
+            return ids;
+        }
+    }
+
+    // Deletes a finished transaction together with its participants. Anything else stays, whatever the caller asked.
+    internal bool Forget(Guid id)
+    {
+        lock (gate)
+        {
+            using var transaction = db.BeginTransaction();
+            using var cmd = db.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = $"""
+                DELETE FROM participants WHERE tx=$id AND EXISTS (SELECT 1 FROM transactions WHERE id=$id AND {Finished});
+                DELETE FROM transactions WHERE id=$id AND decision IS NOT NULL AND NOT EXISTS (SELECT 1 FROM participants p WHERE p.tx=$id);
+                SELECT changes();
+                """;
+            cmd.Parameters.AddWithValue("$id", id.ToString("N"));
+            bool deleted = cmd.ExecuteScalar() is 1L;
+            transaction.Commit();
+            return deleted;
+        }
     }
 
     internal void Begin(Guid id, DateTimeOffset deadline)

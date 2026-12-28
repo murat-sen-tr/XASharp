@@ -101,7 +101,15 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
         transaction.Commit();
     }
 
-    public void Forget(BranchId id) => throw new NotImplementedException();
+    public void Forget(BranchId id)
+    {
+        using var connection = OpenForOutcome();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"DELETE FROM {outcomeTable} WHERE branch_id=$1 AND global_id=$2";
+        cmd.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.Qualifier });
+        cmd.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.GlobalId });
+        cmd.ExecuteNonQuery();
+    }
 
     public Decision Confirm(BranchId id)
     {
