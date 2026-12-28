@@ -3,7 +3,7 @@
 Use one `XASharp` package to coordinate SQL Server and PostgreSQL writes in a .NET 10 `TransactionScope`. Install the same package in the calling service and the participating service when a transaction crosses HTTP.
 
 ```sh
-dotnet add package XASharp --version 0.1.0-preview.4
+dotnet add package XASharp --version 0.1.0-preview.5
 ```
 
 The package includes the coordinator, SQLite decision journal, both database adapters, the low-level SQL Server XA API and the HTTP client and middleware. NuGet resolves the database drivers. The SQL Server adapter accepts `Microsoft.Data.SqlClient` 6.1.6 (the default), 6.1.7 and 8.0.0; reference one of the latter directly to use it, and any other build is rejected before a connection opens. Framework-dependent deployments need the ASP.NET Core 10 runtime. SQL Server uses its server-side DTC component for XA. This preview is intended for evaluation.
@@ -41,4 +41,4 @@ The package now depends on `Microsoft.Data.SqlClient` `[6.1.6, 8.0.0]` instead o
 
 ## Upgrading from 0.1.0-preview.1
 
-Replace direct references to the preview.1 `XASharp.*` packages with one reference to `XASharp` at version `0.1.0-preview.4`. If the project already references `XASharp`, update that entry. The assembly names and namespaces are the same.
+Replace direct references to the preview.1 `XASharp.*` packages with one reference to `XASharp` at version `0.1.0-preview.5`. If the project already references `XASharp`, update that entry. The assembly names and namespaces are the same.
