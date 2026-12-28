@@ -23,7 +23,8 @@ public sealed class SessionPoolTests
         void Round()
         {
             resource.Forget(Commit(resource));
-            Assert.Equal(Decision.Rollback, resource.Confirm(Rollback(resource)));
+            var rolledBack = Rollback(resource);
+            Assert.Equal(Decision.Rollback, Settle(() => resource.Confirm(rolledBack)));
             CommitLastResource(resource, cs);
         }
         Round();
@@ -163,9 +164,9 @@ public sealed class SessionPoolTests
         try { Assert.Equal(XaBranchOutcome.Committed, XaBranchOutcomes.Read(cs, Xid(committed))); }
         catch (SqlException) { }
         Assert.Equal(XaBranchOutcome.Committed, XaBranchOutcomes.Read(cs, Xid(committed)));
-        try { Assert.Equal(Decision.Rollback, resource.Confirm(rolledBack)); }
+        try { Assert.Equal(Decision.Rollback, Settle(() => resource.Confirm(rolledBack))); }
         catch (SqlException) { }
-        Assert.Equal(Decision.Rollback, resource.Confirm(rolledBack));
+        Assert.Equal(Decision.Rollback, Settle(() => resource.Confirm(rolledBack)));
 
         // Server-side KILL of every idle session. SqlClient checks a pooled session's socket on checkout
         // once 5 ms have passed since its last I/O, so let the sessions be idle first.
@@ -180,7 +181,7 @@ public sealed class SessionPoolTests
         Assert.Equal(XaBranchOutcome.Committed, XaBranchOutcomes.Read(cs, Xid(committed)));
         proxy.DropNextReply();
         Assert.ThrowsAny<SqlException>(() => resource.Confirm(rolledBack));
-        Assert.Equal(Decision.Rollback, resource.Confirm(rolledBack));
+        Assert.Equal(Decision.Rollback, Settle(() => resource.Confirm(rolledBack)));
         proxy.DropNextReply();
         Assert.ThrowsAny<SqlException>(() => resource.Resolve(committed, Decision.Commit));
         resource.Resolve(committed, Decision.Commit);
@@ -196,6 +197,17 @@ public sealed class SessionPoolTests
         proxy.Refuse = false;
         // SqlClient's default blocking period would replay the failure for 5 s without trying the server.
         Assert.Equal(1, proxy.Logins(Scan));
+    }
+
+    // An unrelated key-range lock, such as a concurrent purge, can postpone one outcome read.
+    // A retry reuses the pooled sessions, so it does not change the login count.
+    private static T Settle<T>(Func<T> read)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return read(); }
+            catch (InvalidOperationException) when (attempt < 50) { Thread.Sleep(100); }
+        }
     }
 
     private static XaXid Xid(BranchId id) => new(0x53515841, id.GlobalId.ToByteArray(), id.Qualifier.ToByteArray());
@@ -220,7 +232,7 @@ public sealed class SessionPoolTests
             branch.Connection.Execute(Insert, new { id = Guid.NewGuid() });
             branch.EndForRollback();
         }
-        resource.Resolve(id, Decision.Rollback);
+        Settle(() => { resource.Resolve(id, Decision.Rollback); return 0; });
         return id;
     }
 
