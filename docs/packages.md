@@ -24,6 +24,7 @@ Existing code works unchanged. The coordinator adds a completion column to an ex
 
 - `TransactionCoordinator.PurgeCompleted(retention, maxTransactions)` deletes complete transactions from the targets and the journal. Grant DELETE on the outcome tables before calling it. Transactions with HTTP participants are retained. [Purging](https://github.com/murat-sen-tr/XASharp/blob/main/docs/transaction-coordinator.md#purge-finished-transactions)
 - Custom resources can implement `IForgettableResource` to take part.
+- SQL Server branches log in less often. Control and outcome-observer sessions are reused from pools of their own, so a tracked branch opens one new session instead of four; each SQL Server login can cost about 200 ms. Data sessions are still new for every branch. Idle pooled sessions stay open until SqlClient's idle cleanup closes them and appear under your application name with ` [XASharp control]` or ` [XASharp observer]` appended. [Sessions and connections](https://github.com/murat-sen-tr/XASharp/blob/main/docs/sqlserver-configuration.md#sessions-and-connections)
 
 ## Upgrading from 0.1.0-preview.3
 
