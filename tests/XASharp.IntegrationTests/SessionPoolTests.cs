@@ -70,8 +70,37 @@ public sealed class SessionPoolTests
         Assert.Equal(1, proxy.Logins(Scan));
         Assert.Equal(0, proxy.Logins(Scan));
 
+        // A healthy session answers with an XA error other than XAER_NOTA.
+        var duplicate = XaXid.Create();
+        using (var owner = XaResource.Open(cs))
+        {
+            owner.Start(duplicate);
+            owner.End(success: false);
+            using (var other = XaResource.Open(cs))
+            {
+                var status = Assert.Throws<XaException>(() => other.Start(duplicate)).Status;
+                Assert.True(status != -4, $"XA start of a duplicate XID returned {status}.");
+            }
+            owner.Rollback(duplicate);
+        }
+        Assert.Equal(1, proxy.Logins(Scan));
+        Assert.Equal(0, proxy.Logins(Scan));
+
+        // End fails after the data session was cut, although the control session itself is healthy.
+        var expired = XaXid.Create();
+        using (var rm = XaResource.Open(cs))
+        {
+            rm.Start(expired).Execute(Insert, new { id = Guid.NewGuid() });
+            proxy.DropNewest();
+            Thread.Sleep(500);
+            Assert.ThrowsAny<SqlException>(() => rm.End());
+        }
+        Assert.Equal(1, proxy.Logins(Scan));
+        Assert.Equal(0, proxy.Logins(Scan));
+
         using var cleanup = XaResource.Open(BranchTests.ConnectionString);
-        try { cleanup.Rollback(unfinished); } catch (XaException) { /* The 5 s branch timeout rolls it back. */ }
+        foreach (var xid in new[] { unfinished, lost, expired })
+            try { cleanup.Rollback(xid); } catch (XaException) { /* Already rolled back by its timeout. */ }
     }
 
     [FaultFact]
@@ -128,6 +157,15 @@ public sealed class SessionPoolTests
         var resource = new SqlServerResource("sql", cs);
         var committed = Commit(resource);
         var rolledBack = Rollback(resource);
+
+        // Right after a KILL the pool can still hand out a dead session: the call fails and decides nothing.
+        proxy.DropAll();
+        try { Assert.Equal(XaBranchOutcome.Committed, XaBranchOutcomes.Read(cs, Xid(committed))); }
+        catch (SqlException) { }
+        Assert.Equal(XaBranchOutcome.Committed, XaBranchOutcomes.Read(cs, Xid(committed)));
+        try { Assert.Equal(Decision.Rollback, resource.Confirm(rolledBack)); }
+        catch (SqlException) { }
+        Assert.Equal(Decision.Rollback, resource.Confirm(rolledBack));
 
         // Server-side KILL of every idle session. SqlClient checks a pooled session's socket on checkout
         // once 5 ms have passed since its last I/O, so let the sessions be idle first.
@@ -234,6 +272,11 @@ public sealed class SessionPoolTests
         }
 
         public void DropNextReply() => Volatile.Write(ref dropReply, 1);
+
+        public void DropNewest()
+        {
+            lock (open) { open[^1].Close(); open[^2].Close(); }
+        }
 
         public void DropAll()
         {
