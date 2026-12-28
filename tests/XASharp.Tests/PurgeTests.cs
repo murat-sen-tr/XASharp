@@ -91,6 +91,26 @@ public sealed class PurgeTests : IDisposable
         Assert.Throws<KeyNotFoundException>(() => restored.GetStatus(id));
     }
 
+    // A database moved to another server leaves old transactions that no longer match. They must not hold back the new ones.
+    [Fact]
+    public void TransactionsOfAMovedResourceDoNotBlockItsNewOnes()
+    {
+        Guid old, older;
+        using (var before = Open(new Forgettable("a") { RecoveryIdentity = "old" })) (older, old) = (Commit(before, "a"), Commit(before, "a"));
+        var a = new Forgettable("a") { RecoveryIdentity = "new" };
+        using var owner = Open(a);
+        Guid current = Commit(owner, "a");
+        Assert.Empty(owner.PurgeCompleted(Retention));
+        clock.Advance(Later);
+
+        var results = owner.PurgeCompleted(Retention, 2); // One report for the old identity leaves room under the limit.
+        Assert.Equal([older, current], results.Select(r => r.Status.Id));
+        Assert.NotEmpty(results[0].Errors);
+        Assert.Empty(results[1].Errors);
+        Assert.Equal(1, a.Attempts);
+        Assert.True(owner.GetStatus(old).Complete);
+    }
+
     [Fact]
     public void TransactionForgottenAtItsTargetsIsRemovedFromTheJournalNextRound()
     {
