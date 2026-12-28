@@ -10,7 +10,7 @@ Retain the SQL Server instance identity, format ID, global ID, branch qualifier 
 
 ## Querying a completed SQL Server branch
 
-For branches that need a durable answer after a lost commit acknowledgement, install [the two outcome tables](../sql/branch-outcomes.sql) in the business database. Grant the application SELECT and INSERT on both. Use a new full XA XID for each branch and retain it with the identity of its database. Tracking is opt-in and adds writes even to otherwise read-only work.
+For branches that need a durable answer after a lost commit acknowledgement, install [the two outcome tables](../sql/branch-outcomes.sql) in the business database. Grant the application SELECT and INSERT on both, and DELETE as well if a coordinator [purges finished transactions](transaction-coordinator.md#purge-finished-transactions). Use a new full XA XID for each branch and retain it with the identity of its database. Tracking is opt-in and adds writes even to otherwise read-only work.
 
 ```csharp
 var xid = XaXid.Create();

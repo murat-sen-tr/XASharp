@@ -91,6 +91,20 @@ public sealed class PurgeTests : IDisposable
         Assert.Throws<KeyNotFoundException>(() => restored.GetStatus(id));
     }
 
+    [Fact]
+    public void RetentionOfAPendingTransactionStartsAfterItCompletes()
+    {
+        var (undecided, unacknowledged) = WritePending();
+        using var owner = Open(new Forgettable("a"));
+        Assert.Empty(owner.PurgeCompleted(Retention)); // Both are still pending.
+        clock.Advance(Later);
+        Assert.All(owner.RecoverPending(), r => Assert.True(r.Status.Complete));
+        Assert.Empty(owner.PurgeCompleted(Retention));
+
+        clock.Advance(Later);
+        Assert.Equal(new[] { undecided, unacknowledged }.Order(), owner.PurgeCompleted(Retention).Select(r => r.Status.Id).Order());
+    }
+
     // A database moved to another server leaves old transactions that no longer match. They must not hold back the new ones.
     [Fact]
     public void TransactionsOfAMovedResourceDoNotBlockItsNewOnes()
