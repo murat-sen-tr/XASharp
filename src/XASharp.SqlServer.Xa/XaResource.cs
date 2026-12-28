@@ -64,9 +64,10 @@ public sealed class XaResource : IDisposable
             // replaying a cached login failure for up to a minute.
             PoolBlockingPeriod = PoolBlockingPeriod.NeverBlock
         };
-        // The caller's sizes are for its own pool. A control session is held for a whole branch.
+        // The caller's sizes are for its own pool. A control session is held for a whole branch, and a transaction can
+        // hold several while it opens the next, so a smaller limit than the server's own could stall every transaction.
         settings.Remove("Min Pool Size");
-        settings.Remove("Max Pool Size");
+        settings.MaxPoolSize = 32767;
         string suffix = $" [XASharp {role}]";
         string name = settings.ApplicationName;
         settings.ApplicationName = name[..Math.Min(name.Length, 128 - suffix.Length)] + suffix;
@@ -131,6 +132,7 @@ public sealed class XaResource : IDisposable
                 }
                 catch (Exception cleanupError)
                 {
+                    xp.Faulted = true;
                     throw new AggregateException($"XA association failed for {xid} and cleanup was not confirmed.", startError, cleanupError);
                 }
             }
