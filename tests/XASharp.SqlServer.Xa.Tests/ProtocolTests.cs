@@ -58,7 +58,7 @@ public sealed class ProtocolTests
             Assert.Equal(PoolBlockingPeriod.NeverBlock, settings.PoolBlockingPeriod);
             Assert.Equal(ApplicationIntent.ReadWrite, settings.ApplicationIntent);
             Assert.Equal(new SqlConnectionStringBuilder().MinPoolSize, settings.MinPoolSize);
-            Assert.Equal(new SqlConnectionStringBuilder().MaxPoolSize, settings.MaxPoolSize);
+            Assert.Equal(32767, settings.MaxPoolSize);
             Assert.Equal("testdb", settings.InitialCatalog);
         }
         Assert.Equal("orders [XASharp control]", control.ApplicationName);

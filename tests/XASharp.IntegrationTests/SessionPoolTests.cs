@@ -99,8 +99,36 @@ public sealed class SessionPoolTests
         Assert.Equal(1, proxy.Logins(Scan));
         Assert.Equal(0, proxy.Logins(Scan));
 
+        // A call that times out on a session that stays connected: only the client gave up on the reply.
+        var slow = new SqlConnectionStringBuilder(cs) { CommandTimeout = 1 }.ConnectionString;
+        void SlowScan() { using var rm = XaResource.Open(slow); rm.Recover(); }
+        SlowScan();
+        Assert.Equal(0, proxy.Logins(SlowScan));
+        using (var rm = XaResource.Open(slow))
+        {
+            proxy.DelayNextReply();
+            Assert.Equal(-2, Assert.Throws<SqlException>(() => rm.Recover()).Number);
+        }
+        Assert.Equal(1, proxy.Logins(SlowScan));
+        Assert.Equal(0, proxy.Logins(SlowScan));
+
+        // Registration fails after the branch has expired, so the cleanup inside StartTracked fails too.
+        var unregistered = XaXid.Create();
+        using (var holder = new SqlConnection(BranchTests.ConnectionString))
+        {
+            holder.Open();
+            using var lockRow = holder.BeginTransaction();
+            holder.Execute("INSERT dbo.XaBranchRegistration (Xid, SqlTransactionId) VALUES (@xid, 1)", new { xid = unregistered.ToString() }, lockRow);
+            var impatient = new SqlConnectionStringBuilder(cs) { CommandTimeout = 6 }.ConnectionString;
+            void ImpatientScan() { using var rm = XaResource.Open(impatient); rm.Recover(); }
+            using (var rm = XaResource.Open(impatient))
+                Assert.Throws<AggregateException>(() => rm.StartTracked(unregistered, out _, timeoutSeconds: 2));
+            Assert.Equal(1, proxy.Logins(ImpatientScan));
+            Assert.Equal(0, proxy.Logins(ImpatientScan));
+        }
+
         using var cleanup = XaResource.Open(BranchTests.ConnectionString);
-        foreach (var xid in new[] { unfinished, lost, expired })
+        foreach (var xid in new[] { unfinished, lost, expired, unregistered })
             try { cleanup.Rollback(xid); } catch (XaException) { /* Already rolled back by its timeout. */ }
     }
 
@@ -258,6 +286,7 @@ public sealed class SessionPoolTests
         private readonly Task accept;
         private int accepted;
         private int dropReply;
+        private int delayReply;
 
         public SessionProxy(out string connectionString)
         {
@@ -284,6 +313,8 @@ public sealed class SessionPoolTests
         }
 
         public void DropNextReply() => Volatile.Write(ref dropReply, 1);
+
+        public void DelayNextReply() => Volatile.Write(ref delayReply, 1);
 
         public void DropNewest()
         {
@@ -337,6 +368,7 @@ public sealed class SessionPoolTests
             while ((length = await from.ReadAsync(buffer, stop.Token)) > 0)
             {
                 if (Interlocked.Exchange(ref dropReply, 0) == 1) return;
+                if (Interlocked.Exchange(ref delayReply, 0) == 1) await Task.Delay(2500, stop.Token);
                 await to.WriteAsync(buffer.AsMemory(0, length), stop.Token);
             }
         }
