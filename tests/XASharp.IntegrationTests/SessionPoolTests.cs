@@ -227,6 +227,25 @@ public sealed class SessionPoolTests
         Assert.Equal(1, proxy.Logins(Scan));
     }
 
+    [FaultFact]
+    public async Task ConcurrentBranchesDoNotQueueForEachOthersLogins()
+    {
+        await using var proxy = new SessionProxy(out var cs);
+        void Scan() { using var rm = XaResource.Open(cs); rm.Recover(); }
+        var login = proxy.HoldLogins();
+        int logins = proxy.Logins(() =>
+        {
+            var scans = Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(Scan, TaskCreationOptions.LongRunning)).ToArray();
+            // SqlClient opens the sessions of one pool one after another. All four must reach the server while none is let in.
+            proxy.WaitForLogins(4);
+            login.SetResult();
+            Task.WaitAll(scans);
+        });
+        Assert.Equal(4, logins);
+        // The pool kept one session, and a single caller still reuses it.
+        Assert.Equal(0, proxy.Logins(Scan));
+    }
+
     // An unrelated key-range lock, such as a concurrent purge, can postpone one outcome read.
     // A retry reuses the pooled sessions, so it does not change the login count.
     private static T Settle<T>(Func<T> read)
@@ -284,6 +303,7 @@ public sealed class SessionPoolTests
         private readonly CancellationTokenSource stop = new();
         private readonly List<TcpClient> open = [];
         private readonly Task accept;
+        private volatile TaskCompletionSource? hold;
         private int accepted;
         private int dropReply;
         private int delayReply;
@@ -310,6 +330,18 @@ public sealed class SessionPoolTests
             int before = Volatile.Read(ref accepted);
             action();
             return Volatile.Read(ref accepted) - before;
+        }
+
+        public TaskCompletionSource HoldLogins() => hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void WaitForLogins(int count)
+        {
+            int seen = 0;
+            if (!SpinWait.SpinUntil(() => (seen = Volatile.Read(ref accepted)) >= count, 3000))
+            {
+                hold!.SetResult();
+                Assert.Fail($"{seen} of {count} concurrent logins reached the server.");
+            }
         }
 
         public void DropNextReply() => Volatile.Write(ref dropReply, 1);
@@ -347,6 +379,7 @@ public sealed class SessionPoolTests
             lock (open) { open.Add(client); open.Add(server); }
             try
             {
+                if (hold is { } held) await held.Task.WaitAsync(stop.Token);
                 await server.ConnectAsync(host, port, stop.Token);
                 var request = client.GetStream().CopyToAsync(server.GetStream(), stop.Token);
                 var response = ForwardReplies(server.GetStream(), client.GetStream());
