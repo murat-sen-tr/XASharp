@@ -80,7 +80,7 @@ public sealed class PurgeTests : IDisposable
             Assert.Empty(owner.PurgeCompleted(Retention));
         }
         clock.Advance(Later);
-        using (var owner = Coordinator(wrongPassword: down))
+        using (var owner = Coordinator(unreachable: down))
         {
             var results = owner.PurgeCompleted(Retention);
             Assert.Contains(results, r => r.Status.Id == elsewhere && r.Errors.Count == 0);
@@ -172,15 +172,16 @@ public sealed class PurgeTests : IDisposable
 
     private static string Other(string engine) => engine == "sql" ? "pg" : "sql";
 
-    private static IRecoverableResource Resource(string engine, string? password = null) => engine == "sql"
-        ? new SqlServerResource("sql", password is null ? BranchTests.ConnectionString
-            : new SqlConnectionStringBuilder(BranchTests.ConnectionString) { Password = password }.ConnectionString)
-        : new PostgresResource("pg", password is null ? Pg : new NpgsqlConnectionStringBuilder(Pg) { Password = password }.ConnectionString);
+    private static IRecoverableResource Resource(string engine, string? user = null) => engine == "sql"
+        ? new SqlServerResource("sql", user is null ? BranchTests.ConnectionString
+            : new SqlConnectionStringBuilder(BranchTests.ConnectionString) { UserID = user }.ConnectionString)
+        : new PostgresResource("pg", user is null ? Pg : new NpgsqlConnectionStringBuilder(Pg) { Username = user }.ConnectionString);
 
-    // A wrong password keeps the recovery identity, so the journal still binds to the resource.
-    private TransactionCoordinator Coordinator(string? wrongPassword = null) => new(Journal, new[]
+    // An unknown login keeps the recovery identity, so the journal still binds to the resource. A wrong password is not
+    // enough: a local PostgreSQL server often trusts loopback connections.
+    private TransactionCoordinator Coordinator(string? unreachable = null) => new(Journal, new[]
     {
-        Resource("sql", wrongPassword == "sql" ? "wrong-password" : null), Resource("pg", wrongPassword == "pg" ? "wrong-password" : null)
+        Resource("sql", unreachable == "sql" ? "xa_absent" : null), Resource("pg", unreachable == "pg" ? "xa_absent" : null)
     }, clock);
 
     private static DbConnection Connect(string engine)
