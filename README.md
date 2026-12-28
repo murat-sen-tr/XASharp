@@ -9,7 +9,7 @@ Coordinate SQL Server and PostgreSQL writes on Linux from one .NET `TransactionS
 Install **XASharp** in each .NET 10 application or service that participates. The package includes the coordinator, SQL Server XA, PostgreSQL, `TransactionScope` and HTTP support.
 
 ```sh
-dotnet add package XASharp --version 0.1.0-preview.4
+dotnet add package XASharp --version 0.1.0-preview.5
 ```
 
 For an upgrade from preview.1, replace any individual `XASharp.*` package references with this one. From preview.2, note that NuGet now installs SqlClient 6.1.6 by default; reference SqlClient 8.0.0 directly to keep it. Your existing `using` directives still work. Framework-dependent deployments need the ASP.NET Core 10 runtime. [Database setup and first transaction](docs/getting-started.md) · [NuGet package](https://www.nuget.org/packages/XASharp)

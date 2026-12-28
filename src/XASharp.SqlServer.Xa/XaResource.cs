@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data;
 using Microsoft.Data.SqlClient;
 
@@ -21,7 +22,7 @@ public sealed class XaResource : IDisposable
         this.tables = tables;
         this.connectionString = connectionString;
         // DTC resolution must work even when recovery is blocking login to the application database.
-        control = new(new SqlConnectionStringBuilder(connectionString) { InitialCatalog = "master" }.ConnectionString);
+        control = OpenShared(new SqlConnectionStringBuilder(connectionString) { InitialCatalog = "master" }.ConnectionString, "control");
         xp = new(control);
     }
 
@@ -34,7 +35,6 @@ public sealed class XaResource : IDisposable
         var resource = new XaResource(IsolatedConnectionString(connectionString), tables);
         try
         {
-            resource.control.Open();
             resource.xp.Initialize();
             return resource;
         }
@@ -50,6 +50,49 @@ public sealed class XaResource : IDisposable
         {
             Enlist = false, Pooling = false, MultipleActiveResultSets = false, ConnectRetryCount = 0
         }.ConnectionString;
+
+    // SqlClient opens the sessions of one pool one after another, so a burst on an empty pool would queue for every
+    // login ahead of it and run into the connect timeout. One caller at a time uses the pool, which takes microseconds
+    // when a session is idle. A caller whose turn does not come soon logs in by itself, without the pool.
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> PoolTurns = new();
+    private const int PoolTurnMilliseconds = 50;
+
+    internal static SqlConnection OpenShared(string connectionString, string role)
+    {
+        string pooled = PooledConnectionString(connectionString, role);
+        var turn = PoolTurns.GetOrAdd(pooled, _ => new(1));
+        bool usePool = turn.Wait(PoolTurnMilliseconds);
+        try
+        {
+            var session = new SqlConnection(usePool ? pooled : new SqlConnectionStringBuilder(pooled) { Pooling = false }.ConnectionString);
+            try { session.Open(); return session; }
+            catch { session.Dispose(); throw; }
+        }
+        finally { if (usePool) turn.Release(); }
+    }
+
+    // Control and observer sessions are reused from a SqlClient pool per role. The role suffix on the caller's
+    // application name keeps these pools apart from each other and from the application's own pools.
+    // Data sessions stay unpooled: a pooled one could hand an unfinished XA branch to the next borrower.
+    internal static string PooledConnectionString(string connectionString, string role)
+    {
+        var settings = new SqlConnectionStringBuilder(IsolatedConnectionString(connectionString))
+        {
+            Pooling = true,
+            ApplicationIntent = ApplicationIntent.ReadWrite,
+            // Unpooled sessions tried the server on every call. Keep that during an outage instead of
+            // replaying a cached login failure for up to a minute.
+            PoolBlockingPeriod = PoolBlockingPeriod.NeverBlock
+        };
+        // The caller's sizes are for its own pool. A control session is held for a whole branch, and a transaction can
+        // hold several while it opens the next, so the server's own connection limit is the only one that applies.
+        settings.Remove("Min Pool Size");
+        settings.MaxPoolSize = 32767;
+        string suffix = $" [XASharp {role}]";
+        string name = settings.ApplicationName;
+        settings.ApplicationName = name[..Math.Min(name.Length, 128 - suffix.Length)] + suffix;
+        return settings.ConnectionString;
+    }
 
     /// <summary>Returns an already-open data connection owned by this association until End.</summary>
     public SqlConnection Start(XaXid xid, int timeoutSeconds = 60) =>
@@ -109,6 +152,7 @@ public sealed class XaResource : IDisposable
                 }
                 catch (Exception cleanupError)
                 {
+                    xp.Faulted = true;
                     throw new AggregateException($"XA association failed for {xid} and cleanup was not confirmed.", startError, cleanupError);
                 }
             }
@@ -129,6 +173,11 @@ public sealed class XaResource : IDisposable
             var vote = xp.End(active, success);
             if (attached) Propagation.Value.Send(data, null);
             return vote;
+        }
+        catch
+        {
+            xp.Faulted = true;
+            throw;
         }
         finally
         {
@@ -187,6 +236,9 @@ public sealed class XaResource : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        // An unfinished branch or a failed call leaves the XA state of the control session unknown.
+        // Clearing before Dispose makes the pool discard it on return instead of handing it out again.
+        if (active is not null || xp.Faulted) SqlConnection.ClearPool(control);
         try { CloseAssociation(); }
         finally { control.Dispose(); }
     }
