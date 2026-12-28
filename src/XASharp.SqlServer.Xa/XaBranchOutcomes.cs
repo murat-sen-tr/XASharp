@@ -146,13 +146,7 @@ public static class XaBranchOutcomes
 
     // Observer sessions come from their own pool. The pool resets a session only when it hands it out again,
     // so a failed batch could keep a transaction and its locks until then. Retire the pool instead.
-    private static SqlConnection OpenObserver(string connectionString)
-    {
-        var observer = new SqlConnection(XaResource.PooledConnectionString(connectionString, "observer"));
-        try { observer.Open(); }
-        catch { observer.Dispose(); throw; }
-        return observer;
-    }
+    private static SqlConnection OpenObserver(string connectionString) => XaResource.OpenShared(connectionString, "observer");
 
     private static SqlParameter XidParameter(XaXid xid) =>
         new("@xid", SqlDbType.VarChar, 266) { Value = xid.ToString() };
