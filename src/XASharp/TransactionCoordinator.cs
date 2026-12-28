@@ -166,12 +166,13 @@ public sealed class TransactionCoordinator : IDisposable
             }
             var results = new List<RecoveryResult>();
             // A target that failed once is likely down. Its other transactions wait for the next call instead of each timing out.
-            var failed = new HashSet<string>(StringComparer.Ordinal);
+            // The identity keeps transactions of a resource that has since moved from holding back its current ones.
+            var failed = new HashSet<(string, string)>();
             foreach (var id in expired)
             {
                 if (results.Count == maxTransactions) break;
                 var status = Journal.Read(id);
-                if (status.Participants.Any(p => failed.Contains(p.Resource) ||
+                if (status.Participants.Any(p => failed.Contains((p.Resource, p.RecoveryIdentity)) ||
                     resources.TryGetValue(p.Resource, out var resource) && resource is not IForgettableResource)) continue;
                 var errors = new List<string>();
                 foreach (var participant in status.Participants)
@@ -179,7 +180,7 @@ public sealed class TransactionCoordinator : IDisposable
                     try { ((IForgettableResource)Resource(participant)).Forget(participant.Branch); }
                     catch (Exception ex)
                     {
-                        failed.Add(participant.Resource);
+                        failed.Add((participant.Resource, participant.RecoveryIdentity));
                         errors.Add($"{participant.Resource}: {ex.Message}");
                         break;
                     }

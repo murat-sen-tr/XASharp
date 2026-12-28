@@ -68,6 +68,7 @@ public interface IForgettableResource : IRecoverableResource
 {
     // Called only after the whole transaction is complete. Delete every marker and registration of this branch,
     // and succeed when there is nothing left to delete: a crash can repeat the call.
+    // Do not call back into the coordinator from here.
     void Forget(BranchId id);
 }
 
