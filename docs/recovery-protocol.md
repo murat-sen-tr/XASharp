@@ -10,7 +10,7 @@ Retain the SQL Server instance identity, format ID, global ID, branch qualifier 
 
 ## Querying a completed SQL Server branch
 
-For branches that need a durable answer after a lost commit acknowledgement, install [the two outcome tables](../sql/branch-outcomes.sql) in the business database. Grant the application SELECT and INSERT on both. Use a new full XA XID for each branch and retain it with the identity of its database. Tracking is opt-in and adds writes even to otherwise read-only work.
+For branches that need a durable answer after a lost commit acknowledgement, install [the two outcome tables](../sql/branch-outcomes.sql) in the business database. Grant the application SELECT and INSERT on both, and DELETE as well if a coordinator [purges finished transactions](transaction-coordinator.md#purge-finished-transactions). Use a new full XA XID for each branch and retain it with the identity of its database. Tracking is opt-in and adds writes even to otherwise read-only work.
 
 ```csharp
 var xid = XaXid.Create();
@@ -37,7 +37,7 @@ For a journal-owned tracked XID with a durable rollback decision, the SQL Server
 
 Use this operation only for a unique XID allocated to tracked work by the original coordinator. The evidence depends on intact tables in the original database. Use the read-only `Read` methods when investigating a transaction whose decision or owner is unknown. Raw XA branches do not participate in registration.
 
-Keep an early rollback reservation as long as an old writer could retry that XID. Deleting it would allow the registration primary key to be used again. The prototype retains these rows indefinitely.
+Keep an early rollback reservation as long as an old writer could retry that XID. Deleting it would allow the registration primary key to be used again. Rows are retained until the coordinator [purges a complete transaction](transaction-coordinator.md#purge-finished-transactions). A directly managed branch keeps them until you delete them.
 
 Keep both records protected from edits. Retain every registration and its marker throughout the recovery and retry window. If you implement cleanup, delete both records of a resolved branch in one transaction. Removing only a committed marker would destroy the evidence and could turn a commit into an apparent rollback. A restored point-in-time copy, lagging replica, or another instance cannot establish the outcome of the original branch. Use numeric IDs only for retained, tracked attempts in the same database history, and use the full XID for unambiguous correlation. Each participant in a multi-database transaction has its own outcome.
 

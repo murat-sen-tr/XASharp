@@ -63,6 +63,15 @@ public interface ILastResource : IRecoverableResource
     Decision Confirm(BranchId id);
 }
 
+/// <summary>A resource that can delete the durable outcome evidence of a finished branch.</summary>
+public interface IForgettableResource : IRecoverableResource
+{
+    // Called only after the whole transaction is complete. Delete every marker and registration of this branch,
+    // and succeed when there is nothing left to delete: a crash can repeat the call.
+    // Do not call back into the coordinator from here.
+    void Forget(BranchId id);
+}
+
 public sealed record ParticipantStatus(string Resource, string RecoveryIdentity, BranchId Branch, bool Acknowledged)
 {
     /// <summary>The participant whose own commit decided the transaction. At most one per transaction.</summary>

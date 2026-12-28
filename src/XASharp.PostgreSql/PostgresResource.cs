@@ -3,7 +3,7 @@ using Npgsql;
 
 namespace XASharp.PostgreSql;
 
-public sealed class PostgresResource : IIsolatedTransactionResource, ILastResource
+public sealed class PostgresResource : IIsolatedTransactionResource, ILastResource, IForgettableResource
 {
     private readonly string connectionString;
     private readonly string database;
@@ -99,6 +99,16 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
                 throw new InvalidOperationException($"The local transaction no longer carries the marker for PostgreSQL branch {id}.");
         }
         transaction.Commit();
+    }
+
+    public void Forget(BranchId id)
+    {
+        using var connection = OpenForOutcome();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"DELETE FROM {outcomeTable} WHERE branch_id=$1 AND global_id=$2";
+        cmd.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.Qualifier });
+        cmd.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = id.GlobalId });
+        cmd.ExecuteNonQuery();
     }
 
     public Decision Confirm(BranchId id)

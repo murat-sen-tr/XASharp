@@ -58,6 +58,7 @@ To inspect a crash yourself, follow the [two-process recovery walkthrough](docs/
 | Coordinate SQL Server and PostgreSQL in one process | Configure a `TransactionScopeAdapter` for standard scopes, or use `TransactionCoordinator.Begin` for explicit ownership. [Coordinator APIs and examples](docs/transaction-coordinator.md) |
 | Include a PostgreSQL write owned by another service | Register an enlisted `HttpClient` on the caller and a participant data source in the receiving service. [HTTP integration and sample](docs/http-participants.md) |
 | Keep a local transaction and add a second database only when needed | Enlist it as the last resource with `EnlistLast`. Its own commit decides for every participant. [Last resource](docs/transaction-coordinator.md#let-an-open-local-transaction-decide) |
+| Keep the journal and outcome tables from growing | Call `PurgeCompleted(retention)` periodically. It deletes only complete transactions older than the retention period. [Purging](docs/transaction-coordinator.md#purge-finished-transactions) |
 | Find out what happened after a lost reply | Query the coordinator by global ID. For a directly managed SQL Server branch, retain the XID and opt into `StartTracked`. [Recovery walkthrough](docs/recovery-walkthrough.md) · [SQL Server outcome evidence](docs/recovery-protocol.md) |
 
 ### What application code looks like
