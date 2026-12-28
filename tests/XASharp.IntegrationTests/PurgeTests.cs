@@ -7,6 +7,7 @@ using Npgsql;
 using XASharp;
 using XASharp.PostgreSql;
 using XASharp.SqlServer;
+using XASharp.SqlServer.Xa;
 using Xunit;
 
 namespace XASharp.IntegrationTests;
@@ -67,6 +68,45 @@ public sealed class PurgeTests : IDisposable
         Settle(owner, killed);
         Assert.Equal(Decision.Commit, owner.GetStatus(killed).Decision);
         Assert.Equal((1, 1), Rows(killedProbe));
+    }
+
+    // A rollback leaves fences behind: the PostgreSQL abort marker and the SQL Server registration without a commit marker.
+    [MixedDatabaseTheory, InlineData("sql"), InlineData("pg")]
+    public void RolledBackTransactionLosesItsFences(string last)
+    {
+        using var owner = Coordinator();
+        Guid id, probe;
+        using (var tx = owner.Begin(Guid.NewGuid(), TimeSpan.FromMinutes(1), IsolationLevel.ReadCommitted))
+        {
+            probe = Enlist(tx, last);
+            tx.Rollback();
+            id = tx.Id;
+        }
+        Assert.Equal(Decision.Rollback, owner.GetStatus(id).Decision);
+        Assert.True(owner.GetStatus(id).Complete);
+        Assert.Equal((0, 0), Rows(probe));
+        var (sql, pg) = Markers(id);
+        Assert.Equal(1, pg);
+        Assert.InRange(sql, 1, 2);
+        Assert.Empty(owner.PurgeCompleted(Retention));
+
+        clock.Advance(Later);
+        Assert.Empty(Assert.Single(owner.PurgeCompleted(Retention)).Errors);
+        Assert.Equal((0, 0), Markers(id));
+    }
+
+    [CustomTableTheory, InlineData("sql"), InlineData("pg")]
+    public void CustomTablesAreTheOnesPurged(string last)
+    {
+        using var owner = Coordinator(custom: true);
+        var (id, _) = Write(owner, last);
+        Assert.Equal((2, 1), Markers(id, custom: true));
+        Assert.Equal((0, 0), Markers(id));
+        Assert.Empty(owner.PurgeCompleted(Retention));
+
+        clock.Advance(Later);
+        Assert.Empty(Assert.Single(owner.PurgeCompleted(Retention)).Errors);
+        Assert.Equal((0, 0), Markers(id, custom: true));
     }
 
     [MixedDatabaseTheory, InlineData("sql"), InlineData("pg")]
@@ -172,16 +212,18 @@ public sealed class PurgeTests : IDisposable
 
     private static string Other(string engine) => engine == "sql" ? "pg" : "sql";
 
-    private static IRecoverableResource Resource(string engine, string? user = null) => engine == "sql"
+    private static IRecoverableResource Resource(string engine, string? user = null, bool custom = false) => engine == "sql"
         ? new SqlServerResource("sql", user is null ? BranchTests.ConnectionString
-            : new SqlConnectionStringBuilder(BranchTests.ConnectionString) { UserID = user }.ConnectionString)
+            : new SqlConnectionStringBuilder(BranchTests.ConnectionString) { UserID = user }.ConnectionString,
+            custom ? new XaOutcomeTables("XaCustom.Registration", "XaCustom.BranchMarker") : null)
+        : custom ? new PostgresResource("pg", Pg, "XaCustom.Branch_Outcome")
         : new PostgresResource("pg", user is null ? Pg : new NpgsqlConnectionStringBuilder(Pg) { Username = user }.ConnectionString);
 
     // An unknown login keeps the recovery identity, so the journal still binds to the resource. A wrong password is not
     // enough: a local PostgreSQL server often trusts loopback connections.
-    private TransactionCoordinator Coordinator(string? unreachable = null) => new(Journal, new[]
+    private TransactionCoordinator Coordinator(string? unreachable = null, bool custom = false) => new(Journal, new[]
     {
-        Resource("sql", unreachable == "sql" ? "xa_absent" : null), Resource("pg", unreachable == "pg" ? "xa_absent" : null)
+        Resource("sql", unreachable == "sql" ? "xa_absent" : null, custom), Resource("pg", unreachable == "pg" ? "xa_absent" : null, custom)
     }, clock);
 
     private static DbConnection Connect(string engine)
@@ -235,15 +277,18 @@ public sealed class PurgeTests : IDisposable
     }
 
     // SQL Server: one registration and one commit marker per branch. PostgreSQL: one outcome row per branch.
-    private static (int Sql, int Pg) Markers(Guid id)
+    private static (int Sql, int Pg) Markers(Guid id, bool custom = false)
     {
         string xid = $"53515841/{Convert.ToHexString(id.ToByteArray())}/%";
+        var (registration, commit, outcome) = custom
+            ? ("XaCustom.Registration", "XaCustom.BranchMarker", "\"XaCustom\".\"Branch_Outcome\"")
+            : ("dbo.XaBranchRegistration", "dbo.XaBranchCommit", "public.xa_branch_outcome");
         using DbConnection sql = Connect("sql"), pg = Connect("pg");
-        return (sql.ExecuteScalar<int>("""
-                SELECT (SELECT COUNT(*) FROM dbo.XaBranchRegistration WHERE Xid LIKE @xid)
-                     + (SELECT COUNT(*) FROM dbo.XaBranchCommit WHERE Xid LIKE @xid)
+        return (sql.ExecuteScalar<int>($"""
+                SELECT (SELECT COUNT(*) FROM {registration} WHERE Xid LIKE @xid)
+                     + (SELECT COUNT(*) FROM {commit} WHERE Xid LIKE @xid)
                 """, new { xid }),
-            pg.ExecuteScalar<int>("SELECT count(*)::int FROM public.xa_branch_outcome WHERE global_id=@id", new { id }));
+            pg.ExecuteScalar<int>($"SELECT count(*)::int FROM {outcome} WHERE global_id=@id", new { id }));
     }
 
     // The server can take a moment to notice a dead client and release the marker or the prepared branch.
