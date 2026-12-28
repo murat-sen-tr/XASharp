@@ -252,7 +252,7 @@ public sealed class LastResourceTests : IDisposable
         AssertOutcome(recovered, id, commit ? Decision.Commit : Decision.Rollback);
     }
 
-    private static async Task<(int ExitCode, string Output)> RunSample(params string[] arguments)
+    internal static async Task<(int ExitCode, string Output)> RunSample(params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true };
         foreach (var argument in arguments.Prepend(Path.Combine(AppContext.BaseDirectory, "XASharp.Samples.CrashRecovery.dll")))

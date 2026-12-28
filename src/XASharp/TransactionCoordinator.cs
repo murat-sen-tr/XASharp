@@ -142,6 +142,9 @@ public sealed class TransactionCoordinator : IDisposable
         }
     }
 
+    public IReadOnlyList<RecoveryResult> PurgeCompleted(TimeSpan retention, int maxTransactions = int.MaxValue) =>
+        throw new NotImplementedException();
+
     public async Task RunRecoveryAsync(TimeSpan interval, Action<RecoveryResult> observe, CancellationToken stop)
     {
         ArgumentNullException.ThrowIfNull(observe);

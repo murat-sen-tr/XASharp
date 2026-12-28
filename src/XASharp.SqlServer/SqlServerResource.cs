@@ -4,7 +4,7 @@ using XASharp.SqlServer.Xa;
 
 namespace XASharp.SqlServer;
 
-public sealed class SqlServerResource(string key, string connectionString, XaOutcomeTables? tables) : IIsolatedTransactionResource, ILastResource
+public sealed class SqlServerResource(string key, string connectionString, XaOutcomeTables? tables) : IIsolatedTransactionResource, ILastResource, IForgettableResource
 {
     public SqlServerResource(string key, string connectionString) : this(key, connectionString, null) { }
 
@@ -73,6 +73,8 @@ public sealed class SqlServerResource(string key, string connectionString, XaOut
         XaBranchOutcomes.RequireLocalMarker((SqlConnection)connection, (SqlTransaction)transaction, Xid(id), tables);
         transaction.Commit();
     }
+
+    public void Forget(BranchId id) => throw new NotImplementedException();
 
     public Decision Confirm(BranchId id) => XaBranchOutcomes.ConfirmRollback(connectionString, Xid(id), tables) switch
     {

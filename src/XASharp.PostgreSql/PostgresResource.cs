@@ -3,7 +3,7 @@ using Npgsql;
 
 namespace XASharp.PostgreSql;
 
-public sealed class PostgresResource : IIsolatedTransactionResource, ILastResource
+public sealed class PostgresResource : IIsolatedTransactionResource, ILastResource, IForgettableResource
 {
     private readonly string connectionString;
     private readonly string database;
@@ -100,6 +100,8 @@ public sealed class PostgresResource : IIsolatedTransactionResource, ILastResour
         }
         transaction.Commit();
     }
+
+    public void Forget(BranchId id) => throw new NotImplementedException();
 
     public Decision Confirm(BranchId id)
     {
