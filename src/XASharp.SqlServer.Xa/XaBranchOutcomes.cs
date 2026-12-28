@@ -57,13 +57,13 @@ public static class XaBranchOutcomes
 
         // Publish registration only after the server acknowledges the marker in the XA branch.
         // A separate table lets this autocommit insert finish while the XA row is locked.
-        using var observer = new SqlConnection(connectionString);
-        observer.Open();
+        using var observer = OpenObserver(connectionString);
         using var register = observer.CreateCommand();
         register.CommandText = $"INSERT {tables.QuotedRegistration} (Xid, SqlTransactionId) VALUES (@xid, @id)";
         register.Parameters.Add(XidParameter(xid));
         register.Parameters.Add("@id", SqlDbType.BigInt).Value = transactionId;
-        register.ExecuteNonQuery();
+        try { register.ExecuteNonQuery(); }
+        catch { SqlConnection.ClearPool(observer); throw; }
         return transactionId;
     }
 
@@ -92,12 +92,7 @@ public static class XaBranchOutcomes
     private static XaBranchOutcome Read(string connectionString, string predicate, SqlParameter key, XaOutcomeTables? tables, bool reserveRollback = false)
     {
         tables ??= XaOutcomeTables.Default;
-        var settings = new SqlConnectionStringBuilder(XaResource.IsolatedConnectionString(connectionString))
-        {
-            ApplicationIntent = ApplicationIntent.ReadWrite
-        };
-        using var observer = new SqlConnection(settings.ConnectionString);
-        observer.Open();
+        using var observer = OpenObserver(connectionString);
         using var read = observer.CreateCommand();
         // The registration PK is shared by StartTracked and this reservation. A late registration
         // cannot return a usable session once recovery has claimed its XID. Leave conflicting
@@ -125,15 +120,16 @@ public static class XaBranchOutcomes
             """;
         read.Parameters.Add(key);
         try { return (XaBranchOutcome)(int)read.ExecuteScalar()!; }
+        // A lock timeout ends one statement. No transaction stays open, so the session remains reusable.
         catch (SqlException e) when (e.Number == 1222) { return XaBranchOutcome.Unknown; }
+        catch { SqlConnection.ClearPool(observer); throw; }
     }
 
     // Both rows go together: a registration left without its marker would read as a rollback.
     internal static void Forget(string connectionString, XaXid xid, XaOutcomeTables? tables)
     {
         tables ??= XaOutcomeTables.Default;
-        using var observer = new SqlConnection(XaResource.IsolatedConnectionString(connectionString));
-        observer.Open();
+        using var observer = OpenObserver(connectionString);
         using var forget = observer.CreateCommand();
         forget.CommandText = $"""
             SET LOCK_TIMEOUT 2000;
@@ -144,7 +140,18 @@ public static class XaBranchOutcomes
             COMMIT;
             """;
         forget.Parameters.Add(XidParameter(xid));
-        forget.ExecuteNonQuery();
+        try { forget.ExecuteNonQuery(); }
+        catch { SqlConnection.ClearPool(observer); throw; }
+    }
+
+    // Observer sessions come from their own pool. The pool resets a session only when it hands it out again,
+    // so a failed batch could keep a transaction and its locks until then. Retire the pool instead.
+    private static SqlConnection OpenObserver(string connectionString)
+    {
+        var observer = new SqlConnection(XaResource.PooledConnectionString(connectionString, "observer"));
+        try { observer.Open(); }
+        catch { observer.Dispose(); throw; }
+        return observer;
     }
 
     private static SqlParameter XidParameter(XaXid xid) =>

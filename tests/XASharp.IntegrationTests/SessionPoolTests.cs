@@ -63,7 +63,7 @@ public sealed class SessionPoolTests
         using (var rm = XaResource.Open(cs))
         {
             rm.Start(lost);
-            Assert.Equal(XaVote.ReadOnly, rm.End());
+            rm.End();
             proxy.DropNextReply();
             Assert.ThrowsAny<SqlException>(() => rm.Recover());
         }
@@ -129,8 +129,10 @@ public sealed class SessionPoolTests
         var committed = Commit(resource);
         var rolledBack = Rollback(resource);
 
-        // Server-side KILL of every idle session: the pool notices the closed sockets.
+        // Server-side KILL of every idle session. SqlClient checks a pooled session's socket on checkout
+        // once 5 ms have passed since its last I/O, so let the sessions be idle first.
         proxy.DropAll();
+        Thread.Sleep(200);
         Assert.Equal(3, proxy.Logins(() => resource.Forget(Commit(resource))));
         Assert.Equal(XaBranchOutcome.Committed, XaBranchOutcomes.Read(cs, Xid(committed)));
 

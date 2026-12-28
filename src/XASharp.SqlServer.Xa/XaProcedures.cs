@@ -20,6 +20,10 @@ internal sealed class XaProcedures(SqlConnection control)
     private sealed record ServerInfo(int Major, string Instance, int EngineBits, int OsBits);
     private ServerInfo? server;
 
+    /// <summary>Set when a call failed without an XA status, or with one other than XAER_NOTA.
+    /// The session may then hold an association or an unread reply and must not be reused.</summary>
+    internal bool Faulted { get; set; }
+
     private static SqlParameter Int(string name, int value) => new(name, SqlDbType.Int) { Value = value };
     private static SqlParameter Bytes(string name, ReadOnlySpan<byte> bytes) =>
         new(name, SqlDbType.VarBinary, Math.Max(1, bytes.Length)) { Value = bytes.ToArray() };
@@ -37,6 +41,8 @@ internal sealed class XaProcedures(SqlConnection control)
         var positions = cmd.Parameters.Cast<SqlParameter>().Select(p =>
             p.Direction == ParameterDirection.Output ? p.ParameterName + " OUTPUT" : p.ParameterName);
         cmd.CommandText = $"EXEC master..xp_sqljdbc_xa_{operation} {string.Join(", ", positions)}";
+        bool faulted = Faulted;
+        Faulted = true;
         cmd.ExecuteNonQuery();
         // The SQL Server XA DLL returns SQL NULL in the status slot on some successful calls.
         // JDBC getInt reads SQL NULL as zero. Keep an accompanying diagnostic visible as a failure.
@@ -45,6 +51,8 @@ internal sealed class XaProcedures(SqlConnection control)
         else if (status.Value == DBNull.Value && string.IsNullOrWhiteSpace(error.Value?.ToString())) code = 0;
         else
             throw new InvalidDataException($"XA {operation} did not return a status.");
+        // XAER_NOTA only says the XID is unknown. The batch completed and the session holds no association.
+        Faulted = faulted || code is not (0 or 3 or -4);
         if (code == 0 || (code == 3 && operation is "prepare" or "end"))
             return (XaVote)code;
         throw new XaException(operation, code, error.Value?.ToString()?.Trim() ?? "");
@@ -54,6 +62,8 @@ internal sealed class XaProcedures(SqlConnection control)
 
     private ServerInfo ReadServerInfo()
     {
+        bool faulted = Faulted;
+        Faulted = true;
         using var cmd = control.CreateCommand();
         cmd.CommandText = """
             SELECT CONVERT(int, SERVERPROPERTY('ProductMajorVersion')),
@@ -66,7 +76,9 @@ internal sealed class XaProcedures(SqlConnection control)
         int osBits = build.Contains("Linux") || build.Contains("Azure") || build.Contains("<X64>", StringComparison.OrdinalIgnoreCase)
             ? 64 : build.Contains("<X86>", StringComparison.OrdinalIgnoreCase) ? 32
             : throw new NotSupportedException("Could not determine the server OS architecture.");
-        return new(r.GetInt32(0), r.GetString(1), r.GetString(2).Contains("(64-bit)") ? 64 : 32, osBits);
+        var info = new ServerInfo(r.GetInt32(0), r.GetString(1), r.GetString(2).Contains("(64-bit)") ? 64 : 32, osBits);
+        Faulted = faulted;
+        return info;
     }
 
     internal SqlParameter Start(XaXid xid, int timeoutSeconds)
